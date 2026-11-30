@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.0.7"
+APP_VER   = "2.0.8"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -328,7 +328,9 @@ THEMES = {
     },
     "night": {
         "LABEL": "护眼深色",
-        "BG": "#1A202C", "BG2": "#2D3748", "CARD": "#2D3748", "CARD_H": "#374151",
+        # BG2 故意与 CARD 取不同的值: 就地换肤靠"旧颜色->新角色"翻译,
+        # 同一套里出现两个角色同色会让翻译产生歧义。
+        "BG": "#1A202C", "BG2": "#232B3B", "CARD": "#2D3748", "CARD_H": "#374151",
         "FIELD": "#242C3A", "STROKE": "#4A5568", "ACCENT": "#3182CE", "ACCENT_D": "#2B6CB0",
         "ACCENT2": "#63B3ED", "TEXT": "#F7FAFC", "TEXT2": "#E2E8F0", "MUTED": "#A0AEC0",
         "OK": "#48BB78", "DARK": True,
@@ -399,48 +401,89 @@ def _prefs_path():
 
 
 def _pref_get(name, default=None):
+    """读一项偏好。
+
+    注意: _reg_get 只接受 (sub, name) 两个参数 —— 这里曾经多传了一个 default,
+    导致每次读取都抛 TypeError 并被 except 吞掉, 于是【所有设置读出来都是默认值】:
+    勾选状态取消不掉、主题每次启动都被重置, 根因就在这里。
+    """
     try:
         if _is_portable():
-            with io.open(_prefs_path(), "r", encoding="utf-8") as f:
-                return json.load(f).get(name, default)
-        return _reg_get(_SETTINGS, name, default)
+            p = _prefs_path()
+            if not os.path.isfile(p):
+                return default
+            with io.open(p, "r", encoding="utf-8") as f:
+                v = json.load(f).get(name, default)
+        else:
+            v = _reg_get(_SETTINGS, name)
+        # 空字符串等同于"没设过"(旧版可能写进过空值), 一律回退到默认
+        if v is None or (isinstance(v, str) and v == ""):
+            return default
+        return v
     except Exception:
         return default
 
 
+def _pref_write_raw(name, value):
+    if _is_portable():
+        p = _prefs_path()
+        data = {}
+        if os.path.isfile(p):
+            with io.open(p, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        data[name] = value
+        tmp = p + ".tmp"
+        with io.open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(tmp, p)
+    else:
+        _reg_set(_SETTINGS, name, str(value))
+
+
 def _pref_set(name, value):
+    """写一项偏好, 并打一个"设置版本"时间戳。
+
+    多窗口/多进程靠这个时间戳发现"别的窗口改了设置", 从而一起换肤。
+    """
     try:
-        if _is_portable():
-            p = _prefs_path()
-            data = {}
-            if os.path.isfile(p):
-                with io.open(p, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-            data[name] = value
-            tmp = p + ".tmp"
-            with io.open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f)
-            os.replace(tmp, p)
-        else:
-            _reg_set(_SETTINGS, name, str(value))
+        _pref_write_raw(name, value)
+    except Exception:
+        pass
+    try:
+        _pref_write_raw("SettingsRev", "%d.%d" % (time.time_ns(), os.getpid()))
     except Exception:
         pass
 
 
-def _initial_theme():
+def _desired_theme():
+    """当前设置下"应该"用的配色。启动、以及每秒的轮询都走这一条判定。"""
     follow = str(_pref_get("FollowSystem", "1")) != "0"
     if follow:
         return _theme_for_mode(detect_system_theme())
-    t = str(_pref_get("Theme", "light"))
+    t = str(_pref_get("Theme", "light") or "light")
     return t if t in THEMES else "light"
+
+
+def _initial_theme():
+    return _desired_theme()
 
 
 def _theme_for_mode(mode):
     """跟随系统时按系统深浅色取对应配色: dark->ThemeDark, light->ThemeLight。
-    这样深浅两种情景各自记住一套颜色, 自动切换时知道该切到哪套。"""
-    if mode == "dark":
-        return str(_pref_get("ThemeDark", "dark"))
-    return str(_pref_get("ThemeLight", "light"))
+
+    取到的值必须是"同深浅"的配色, 否则(比如深色里存了个浅色主题)回退到该模式的
+    默认配色 —— 旧版会把 ThemeDark 里的浅色主题直接用上, 出现"越跟随越不对"。
+    """
+    dark_mode = (mode == "dark")
+    if dark_mode:
+        v = str(_pref_get("ThemeDark", "") or "")
+        if v in THEMES and THEMES[v]["DARK"]:
+            return v
+        return "dark"
+    v = str(_pref_get("ThemeLight", "") or "")
+    if v in THEMES and not THEMES[v]["DARK"]:
+        return v
+    return "light"
 
 
 def _theme_thumb(name):
@@ -618,12 +661,91 @@ def _rpts(x0, y0, x1, y1, r):
             x1-r, y1, x0+r, y1, x0, y1, x0, y1-r, x0, y0+r, x0, y0]
 
 
+# ---------- 就地换肤: 颜色翻译 ----------
+# 换主题不重建窗口(重建会闪、会丢窗口位置、会把设置里的勾选状态刷掉), 而是把
+# 现有控件里"属于旧配色"的颜色, 按角色翻译成新配色的同角色颜色。
+# 只翻译调色板里出现过的颜色; #ffffff 这类语义固定的颜色原样保留。
+_COLOR_OPTS = ("background", "foreground", "activebackground", "activeforeground",
+               "selectbackground", "selectforeground", "selectcolor",
+               "highlightbackground", "highlightcolor", "troughcolor",
+               "insertbackground", "disabledforeground", "inactiveselectbackground",
+               "bordercolor", "lightcolor", "darkcolor", "fieldbackground",
+               "arrowcolor")
+_CANVAS_ITEM_OPTS = ("fill", "outline", "activefill", "activeoutline")
+
+
+def _palette_lookup(theme_name):
+    """旧配色: 颜色值 -> 角色名(如 #f2ece1 -> BG)。大小写不敏感。"""
+    t = THEMES.get(theme_name) or {}
+    return {str(v).strip().lower(): k for k, v in t.items()
+            if isinstance(v, str) and v.startswith("#")}
+
+
+def _map_color(color, lookup, new_theme):
+    if not isinstance(color, str) or not color:
+        return None
+    role = lookup.get(color.strip().lower())
+    if role is None:
+        return None
+    v = new_theme.get(role)
+    return v if isinstance(v, str) and v.startswith("#") else None
+
+
+def _reskin_widget(w, lookup, new_theme):
+    """把一个普通 tk 控件的颜色项翻译成新配色。ttk 控件由样式负责, 自动跳过。"""
+    try:
+        keys = w.keys()
+    except Exception:
+        return
+    for opt in _COLOR_OPTS:
+        if opt not in keys:
+            continue
+        try:
+            cur = w.cget(opt)
+        except Exception:
+            continue
+        new = _map_color(cur, lookup, new_theme)
+        if new is None or str(cur).strip().lower() == str(new).strip().lower():
+            continue
+        try:
+            w.configure(**{opt: new})
+        except Exception:
+            pass
+    if isinstance(w, tk.Canvas):
+        _reskin_canvas(w, lookup, new_theme)
+
+
+def _reskin_canvas(cv, lookup, new_theme):
+    """canvas 上的文字/图形(fill、outline)也一起翻译, 免得文字颜色留在旧配色。"""
+    try:
+        items = cv.find_all()
+    except Exception:
+        return
+    for item in items:
+        for opt in _CANVAS_ITEM_OPTS:
+            try:
+                cur = cv.itemcget(item, opt)
+            except Exception:
+                continue
+            new = _map_color(cur, lookup, new_theme)
+            if new is None or str(cur).strip().lower() == str(new).strip().lower():
+                continue
+            try:
+                cv.itemconfigure(item, **{opt: new})
+            except Exception:
+                pass
+
+
+
+
 # ---------- 组件: 圆角卡片 ----------
 class RCard(tk.Canvas):
     """圆角卡片。fill_both=True 时 window 占满卡片(内容卡片, 随窗口伸缩);
     False 时高度自适应内容(英雄卡, 不产生多余留白)。"""
     def __init__(self, master, radius=14, pad=12, fill=None, border=None, fill_both=False, **kw):
         self._r = radius
+        self._fill_role = None if fill else "CARD"
+        self._border_role = None if border else "STROKE"
         self._fill = fill or CARD
         self._border = border or STROKE
         self._pad = pad
@@ -644,12 +766,28 @@ class RCard(tk.Canvas):
         if abs(self.winfo_reqheight() - h) >= 1:
             self.configure(height=h)
 
+    def restyle(self):
+        """就地换肤: 只更新自己的颜色和背景, 不重建 inner frame(不闪)。"""
+        if self._fill_role:
+            self._fill = globals().get(self._fill_role, self._fill)
+        if self._border_role:
+            self._border = globals().get(self._border_role, self._border)
+        try:
+            self.configure(bg=BG)
+            self.inner.configure(bg=self._fill)
+            self._layout(None)
+        except Exception:
+            pass
+
     def _layout(self, ev):
-        w, h = ev.width, ev.height
+        if ev is None:
+            w, h = self.winfo_width(), self.winfo_height()
+        else:
+            w, h = ev.width, ev.height
         # 只重画背景; 绝不能 delete("all") —— 那会把 window item 一起删掉,
         # 导致内部 frame 脱离 canvas, 窗口一 resize 内容就全部消失
         self.delete("bg")
-        r = min(self._r, w // 2, h // 2)
+        r = min(self._r, max(1, w) // 2, max(1, h) // 2)
         self.create_polygon(_rpts(1, 1, w-2, h-2, r), fill=self._fill,
                             outline=self._border, smooth=True, width=1, tags=("bg",))
         if self._win is None:
@@ -695,6 +833,14 @@ class RButton(tk.Canvas):
                             outline=outline, smooth=True)
         self.create_text(w / 2, h / 2, text=self._text, fill=tcol, font=(FONT, 9, "bold"))
 
+    def restyle(self):
+        """就地换肤: 背景与文字按当前配色重画, 控件本身不重建。"""
+        try:
+            self.configure(bg=BG)
+            self._redraw()
+        except Exception:
+            pass
+
     def _click(self, _e):
         if self._enabled and self._command:
             self._redraw()
@@ -723,6 +869,7 @@ class ApkViewer(tk.Tk):
         self.title(APP_TITLE)
         self.geometry("670x650")
         self.configure(bg=BG)
+        self._applied_theme = globals().get("CUR_THEME", "light")
         self.info = None
         self.current_path = None
         self._photo = None
@@ -752,7 +899,8 @@ class ApkViewer(tk.Tk):
         self._last_req = 0.0
         self.after(500, self._activation_poll)
         self._sys_theme = detect_system_theme() if str(_pref_get("FollowSystem", "1")) != "0" else None
-        self.after(3000, self._poll_system_theme)
+        self._settings_rev = _pref_get("SettingsRev")
+        self.after(900, self._poll_settings)
         if path:
             self.load(path)
         self.deiconify()                # 位置已经摆好, 现在才真正显示
@@ -860,17 +1008,7 @@ class ApkViewer(tk.Tk):
 
     # ---- UI 骨架 ----
     def _build_ui(self):
-        st = ttk.Style(self)
-        try:
-            st.theme_use("clam")
-        except tk.TclError:
-            pass
-        st.configure("DarkS.Vertical.TScrollbar", background=CARD_H, troughcolor=FIELD,
-                     arrowcolor=MUTED, bordercolor=STROKE, lightcolor=CARD_H, darkcolor=CARD_H)
-        st.map("DarkS.Vertical.TScrollbar", background=[("active", STROKE)])
-        st.configure("DarkS.Horizontal.TScrollbar", background=CARD_H, troughcolor=FIELD,
-                     arrowcolor=MUTED, bordercolor=STROKE, lightcolor=CARD_H, darkcolor=CARD_H)
-        st.map("DarkS.Horizontal.TScrollbar", background=[("active", STROKE)])
+        self._style_ttk()
 
         # 顶栏: 打开 + 操作按钮一行; 设置固定在最右侧。
         # 导出报告移到「签名 / 校验」tab 之后, 不再占这里的位置。
@@ -1060,24 +1198,100 @@ class ApkViewer(tk.Tk):
                     cv.yview_scroll(-1 * int(e.delta / 120), "units")
                 return
 
-    def _apply_theme_now(self, name):
-        """立即换肤: 重建主窗口控件; 设置窗口若开着就就地刷新配色, 不销毁不闪窗。"""
+    # ---- 主题: 就地换肤 ----
+    def _reskin_widgets(self, lookup, new_theme, w=None):
+        """递归把整棵控件树的颜色翻译到新配色。只改颜色, 不销毁任何控件。"""
+        w = self if w is None else w
+        try:
+            kids = w.winfo_children()
+        except Exception:
+            kids = []
+        for c in kids:
+            self._reskin_widgets(lookup, new_theme, c)
+        try:
+            if isinstance(w, (RCard, RButton)):
+                w.restyle()                 # 自绘控件: 重新算一遍颜色再画
+            else:
+                _reskin_widget(w, lookup, new_theme)
+        except Exception:
+            pass
+
+    def _apply_theme_now(self, name, force=False):
+        """就地换肤。
+
+        旧实现是"销毁全部子控件 -> 重新 _build_ui -> _fit_width 重新居中",
+        于是换色时窗口闪一下、位置也被拉回去, 设置窗口里的勾选/下拉状态同样被清空。
+        现在改成: 保留窗口与所有控件, 只把旧配色的颜色翻译成新配色, 窗口几何不动。
+        """
+        if name not in THEMES:
+            name = "light"
+        # 每个窗口记自己"上一次画成哪套": 本进程只有一个窗口时等于全局 CUR_THEME;
+        # 万一同一进程里有多个窗口(或测试同时开两个), 各自也能从正确的旧色翻译过去。
+        old = getattr(self, "_applied_theme", None) or globals().get("CUR_THEME", "light")
+        if name == old and not force:
+            self._applied_theme = name
+            return False
+        lookup = _palette_lookup(old)       # 必须在 apply_theme 之前取旧调色板
         apply_theme(name)
-        keep = getattr(self, "_settings_dlg", None)
-        for w in list(self.winfo_children()):
-            if w is keep:
-                continue
-            w.destroy()
-        self.configure(bg=BG)
-        self._photo = None
-        self._icon_last = None
-        self._build_ui()
-        self._fit_width()
-        if self.current_path:
-            self.load(self.current_path)
-        self.update_idletasks()
-        # 延迟刷新设置窗口, 避免在控件回调里销毁它(会导致勾选框"取消不掉")。
-        self.after(30, self._refresh_settings_dialog)
+        self._applied_theme = name
+        new_theme = THEMES[name]
+        self._reskin_widgets(lookup, new_theme)
+        self._style_ttk()
+        try:
+            self.configure(bg=BG)
+        except tk.TclError:
+            pass
+        self._titlebar_mode()
+        # 深/浅互换时, 查壳结论条、签名警示条这类"写死了浅色底"的内容要重画一次
+        # (只重建页面内部控件, 窗口本身不动), 颜色才不会停在旧模式。
+        if bool(THEMES.get(old, {}).get("DARK")) != bool(new_theme.get("DARK")):
+            cur_tab = getattr(self, "_cur", 0)
+            self._page_ready = {0: True}
+            if cur_tab:
+                self.after_idle(lambda: self._render_tab(cur_tab))
+        self._sync_settings_widgets()
+        try:
+            self.update_idletasks()
+        except Exception:
+            pass
+        return True
+
+    def _style_ttk(self):
+        """ttk 样式(滚动条 / 下拉框)按当前配色重配。每次换肤都要重跑一遍。"""
+        st = ttk.Style(self)
+        try:
+            st.theme_use("clam")
+        except tk.TclError:
+            pass
+        for orient in ("Vertical", "Horizontal"):
+            name = "DarkS.%s.TScrollbar" % orient
+            st.configure(name, background=CARD_H, troughcolor=FIELD,
+                         arrowcolor=MUTED, bordercolor=STROKE,
+                         lightcolor=CARD_H, darkcolor=CARD_H)
+            st.map(name, background=[("active", STROKE)])
+        # 下拉框: 深色时默认的 clam 白底很突兀, 统一改成主题色
+        try:
+            st.configure("Theme.TCombobox", fieldbackground=FIELD, background=CARD,
+                         foreground=TEXT, arrowcolor=TEXT, bordercolor=STROKE,
+                         lightcolor=CARD, darkcolor=CARD, padding=(6, 2))
+            st.map("Theme.TCombobox",
+                   fieldbackground=[("readonly", FIELD), ("disabled", CARD)],
+                   foreground=[("readonly", TEXT), ("disabled", MUTED)],
+                   selectbackground=[("readonly", FIELD)],
+                   selectforeground=[("readonly", TEXT)],
+                   background=[("active", CARD_H), ("readonly", CARD)])
+        except tk.TclError:
+            pass
+        # 下拉列表(弹出层)的颜色只能用 option 数据库设
+        for opt, val in (("*TCombobox*Listbox.background", FIELD),
+                         ("*TCombobox*Listbox.foreground", TEXT),
+                         ("*TCombobox*Listbox.selectBackground", ACCENT),
+                         ("*TCombobox*Listbox.selectForeground", "#ffffff"),
+                         ("*TCombobox*Listbox.font", (FONT, 9))):
+            try:
+                self.option_add(opt, val)
+            except Exception:
+                pass
 
     def _close_settings(self, dlg):
         hw = _top_hwnd_of(dlg)
@@ -1110,63 +1324,155 @@ class ApkViewer(tk.Tk):
         dlg.focus_force()
         _settings_mark_write(_top_hwnd_of(dlg))
 
+    def _settings_vars(self, dlg):
+        """设置窗口的状态变量只建一次 —— 换肤时不会再被重置。"""
+        if getattr(dlg, "_sv", None) is None:
+            cur = globals().get("CUR_THEME", "light")
+            dlg._sv = {
+                "theme": tk.IntVar(master=dlg, value=THEME_ORDER.index(cur)
+                                   if cur in THEME_ORDER else 0),
+                "follow": tk.IntVar(master=dlg, value=1
+                                    if str(_pref_get("FollowSystem", "1")) != "0" else 0),
+                "assoc": tk.StringVar(master=dlg,
+                                      value=str(_pref_get("AssocMode", ASSOC_WITH_NUM))),
+                "dark": tk.StringVar(master=dlg,
+                                    value=THEMES[_theme_for_mode("dark")]["LABEL"]),
+                "light": tk.StringVar(master=dlg,
+                                     value=THEMES[_theme_for_mode("light")]["LABEL"]),
+            }
+        return dlg._sv
+
+    def _paint_theme_cards(self, dlg, idx):
+        """把"已选中"的高亮框移到第 idx 张配色卡上(不重建控件)。"""
+        for card, i in getattr(dlg, "_theme_cards", ()):
+            try:
+                if card.winfo_exists():
+                    card.configure(highlightbackground=ACCENT if i == idx else STROKE)
+            except Exception:
+                pass
+
+    def _sync_settings_widgets(self):
+        """把设置窗口里的变量/高亮同步成"当前真实设置"(别的窗口改了也能跟上)。"""
+        dlg = getattr(self, "_settings_dlg", None)
+        if dlg is None:
+            return
+        try:
+            if not dlg.winfo_exists():
+                return
+        except Exception:
+            return
+        sv = getattr(dlg, "_sv", None)
+        if not sv:
+            return
+        try:
+            follow = 1 if str(_pref_get("FollowSystem", "1")) != "0" else 0
+            if sv["follow"].get() != follow:
+                sv["follow"].set(follow)
+            cur = globals().get("CUR_THEME", "light")
+            idx = THEME_ORDER.index(cur) if cur in THEME_ORDER else 0
+            if sv["theme"].get() != idx:
+                sv["theme"].set(idx)
+            mode = str(_pref_get("AssocMode", ASSOC_WITH_NUM))
+            if sv["assoc"].get() != mode:
+                sv["assoc"].set(mode)
+            for key, m in (("dark", "dark"), ("light", "light")):
+                label = THEMES[_theme_for_mode(m)]["LABEL"]
+                if sv[key].get() != label:
+                    sv[key].set(label)
+            self._paint_theme_cards(dlg, idx)
+        except Exception:
+            pass
+
     def _build_settings_content(self, dlg):
         dlg.configure(bg=BG)
+        sv = self._settings_vars(dlg)
         cur = globals().get("CUR_THEME", "light")
         cur_idx = THEME_ORDER.index(cur) if cur in THEME_ORDER else 0
-        theme_var = tk.IntVar(value=cur_idx)
-        follow_var = tk.IntVar(value=1 if str(_pref_get("FollowSystem", "1")) != "0" else 0)
-        assoc_var = tk.StringVar(value=str(_pref_get("AssocMode", ASSOC_WITH_NUM)))
         thumbs = []
+        dlg._theme_cards = []
 
-        def on_theme(idx):
-            name = THEME_ORDER[idx]
-            if follow_var.get():
-                # 跟随系统时, 手选配色只记到当前系统模式(深/浅)那一份, 不关闭跟随。
-                _pref_set("ThemeDark" if detect_system_theme() == "dark" else "ThemeLight", name)
-                self._apply_theme_now(name)
+        def _follow_on():
+            return bool(sv["follow"].get())
+
+        def _pick(name):
+            if name not in THEMES:
+                return
+            if _follow_on():
+                mode = detect_system_theme()
+                if bool(THEMES[name]["DARK"]) == (mode == "dark"):
+                    # 跟随系统时, 手选配色只记到当前系统模式(深/浅)那一份, 不关闭跟随。
+                    _pref_set("ThemeDark" if mode == "dark" else "ThemeLight", name)
+                else:
+                    # 与当前系统深浅相反: 这是"手动指定", 必须关掉跟随,
+                    # 否则下一秒的轮询会把它切回去, 看起来就是"选了不生效"。
+                    _pref_set("Theme", name)
+                    _pref_set("FollowSystem", "0")
+                    sv["follow"].set(0)
             else:
                 _pref_set("Theme", name)
-                _pref_set("FollowSystem", "0")
-                self._apply_theme_now(name)
+            sv["theme"].set(THEME_ORDER.index(name))
+            self._apply_theme_now(name)
+            self._paint_theme_cards(dlg, THEME_ORDER.index(name))
+
+        def on_theme(idx):
+            _pick(THEME_ORDER[idx] if 0 <= idx < len(THEME_ORDER) else "light")
 
         def on_follow():
-            on = bool(follow_var.get())
-            _pref_set("FollowSystem", "1" if on else "0")
+            on = bool(sv["follow"].get())
+            cur_name = globals().get("CUR_THEME", "light")
+            if cur_name not in THEMES:
+                cur_name = "light"
             if on:
-                self._sys_theme = detect_system_theme()
-                self._apply_theme_now(_theme_for_mode(self._sys_theme))
+                mode = detect_system_theme()
+                self._sys_theme = mode
+                # 先记住"当前这套颜色属于这个系统模式", 免得开启跟随就跳到默认配色
+                if bool(THEMES[cur_name]["DARK"]) == (mode == "dark"):
+                    _pref_set("ThemeDark" if mode == "dark" else "ThemeLight", cur_name)
+                _pref_set("FollowSystem", "1")
+                self._apply_theme_now(_theme_for_mode(mode))
             else:
-                t = str(_pref_get("Theme", "light"))
-                self._apply_theme_now(t if t in THEMES else "light")
+                # 关闭跟随: 锁住当前配色作为"固定主题", 之后不再跟系统变
+                _pref_set("Theme", cur_name)
+                _pref_set("FollowSystem", "0")
+            self._sync_settings_widgets()
 
-        def on_dark_theme(name):
-            if name in THEMES:
-                _pref_set("ThemeDark", name)
-                if follow_var.get() and getattr(self, "_sys_theme", None) == "dark":
-                    self._apply_theme_now(name)
+        def _label_to_key(label, keys):
+            for k in keys:
+                if THEMES[k]["LABEL"] == label:
+                    return k
+            return None
 
-        def on_light_theme(name):
-            if name in THEMES:
-                _pref_set("ThemeLight", name)
-                if follow_var.get() and getattr(self, "_sys_theme", None) == "light":
-                    self._apply_theme_now(name)
+        def on_dark_theme(_e=None):
+            keys = [n for n in THEME_ORDER if THEMES[n]["DARK"]]
+            key = _label_to_key(sv["dark"].get(), keys)
+            if key:
+                _pref_set("ThemeDark", key)
+                if _follow_on() and detect_system_theme() == "dark":
+                    self._apply_theme_now(key)
 
-        def _theme_dropdown(parent, caption, keys, current_key, on_pick):
-            """配色下拉框: 显示中文名, 选中即生效。"""
-            tk.Label(parent, text=caption, bg=BG, fg=TEXT2, font=(FONT, 9, "bold"),
-                     anchor="w").pack(fill="x", pady=(7, 3))
-            labels = {THEMES[k]["LABEL"]: k for k in keys}
-            row = tk.Frame(parent, bg=BG)
-            row.pack(fill="x")
-            cb = ttk.Combobox(row, values=list(labels.keys()), state="readonly", width=18)
-            cb.set(THEMES[current_key]["LABEL"] if current_key in THEMES else list(labels.keys())[0])
-            cb.bind("<<ComboboxSelected>>",
-                    lambda e: on_pick(labels.get(cb.get(), current_key)))
-            cb.pack(side="left")
+        def on_light_theme(_e=None):
+            keys = [n for n in THEME_ORDER if not THEMES[n]["DARK"]]
+            key = _label_to_key(sv["light"].get(), keys)
+            if key:
+                _pref_set("ThemeLight", key)
+                if _follow_on() and detect_system_theme() == "light":
+                    self._apply_theme_now(key)
+
+        def _dropdown_group(parent, caption, keys, var, on_pick, padx=(0, 0)):
+            """一组「标题 + 下拉框」, 用于把深/浅两套配色挤在同一行里。"""
+            box = tk.Frame(parent, bg=BG)
+            box.pack(side="left", padx=padx)
+            tk.Label(box, text=caption, bg=BG, fg=TEXT2,
+                     font=(FONT, 9, "bold")).pack(side="left")
+            cb = ttk.Combobox(box, textvariable=var, state="readonly", width=13,
+                              style="Theme.TCombobox",
+                              values=[THEMES[k]["LABEL"] for k in keys])
+            cb.pack(side="left", padx=(6, 0))
+            cb.bind("<<ComboboxSelected>>", on_pick)
+            return cb
 
         def on_assoc():
-            mode = assoc_var.get()
+            mode = sv["assoc"].get()
             _pref_set("AssocMode", mode)
             try:
                 if _apply_assoc_setting(mode):
@@ -1201,6 +1507,7 @@ class ApkViewer(tk.Tk):
             t = THEMES[name]
             card = tk.Frame(cards, bg=CARD, highlightthickness=1,
                             highlightbackground=ACCENT if i == cur_idx else STROKE)
+            dlg._theme_cards.append((card, i))
             img = _theme_thumb(name)
             if img is not None:
                 thumbs.append(img)
@@ -1211,7 +1518,8 @@ class ApkViewer(tk.Tk):
                 tk.Frame(card, width=160, height=84, bg=t["BG"]).pack(side="top", padx=6, pady=6)
             bottom = tk.Frame(card, bg=CARD)
             bottom.pack(side="top", fill="x", padx=6, pady=(0, 6))
-            tk.Radiobutton(bottom, variable=theme_var, value=i, command=lambda idx=i: on_theme(idx),
+            tk.Radiobutton(bottom, variable=sv["theme"], value=i,
+                           command=lambda idx=i: on_theme(idx),
                            bg=CARD, fg=TEXT, selectcolor=ACCENT, activebackground=CARD_H,
                            font=(FONT, 8)).pack(side="left")
             tk.Label(bottom, text=t["LABEL"], bg=CARD, fg=TEXT,
@@ -1221,37 +1529,40 @@ class ApkViewer(tk.Tk):
         cv.configure(scrollregion=cv.bbox("all"))
         dlg._thumbs = thumbs          # 必须留引用, 否则 PhotoImage 被 GC 后预览变空白
 
-        # ---- 2. 跟随系统 + 深/浅各自配色 ----
+        # ---- 2. 跟随系统 + 深/浅两套配色 (同一行, 省高度) ----
         sec2 = tk.LabelFrame(dlg, text=" 2. 深浅色自动切换 ", bg=BG, fg=TEXT,
                              font=(FONT, 10, "bold"), bd=1,
                              highlightbackground=STROKE)
         sec2.pack(fill="x", padx=18, pady=(0, 8))
         tk.Checkbutton(sec2, text="跟随 Windows 系统自动切换深色 / 浅色",
-                       variable=follow_var, command=on_follow, bg=BG, fg=TEXT,
+                       variable=sv["follow"], command=on_follow, bg=BG, fg=TEXT,
                        selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
-                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=7)
+                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(6, 2))
         tk.Label(sec2, text="开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。",
-                 bg=BG, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", padx=10, pady=(0, 5))
+                 bg=BG, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", padx=10, pady=(0, 4))
+        pick_row = tk.Frame(sec2, bg=BG)
+        pick_row.pack(fill="x", padx=10, pady=(0, 8))
         dark_themes = [n for n in THEME_ORDER if THEMES[n]["DARK"]]
         light_themes = [n for n in THEME_ORDER if not THEMES[n]["DARK"]]
-        _theme_dropdown(sec2, "深色时使用", dark_themes, str(_pref_get("ThemeDark", "dark")), on_dark_theme)
-        _theme_dropdown(sec2, "浅色时使用", light_themes, str(_pref_get("ThemeLight", "light")), on_light_theme)
+        _dropdown_group(pick_row, "深色时使用", dark_themes, sv["dark"], on_dark_theme)
+        _dropdown_group(pick_row, "浅色时使用", light_themes, sv["light"], on_light_theme,
+                        padx=(18, 0))
 
         # ---- 3. 关联格式 ----
         sec3 = tk.LabelFrame(dlg, text=" 3. 关联格式 ", bg=BG, fg=TEXT,
                              font=(FONT, 10, "bold"), bd=1,
                              highlightbackground=STROKE)
         sec3.pack(fill="x", padx=18, pady=(0, 8))
-        tk.Radiobutton(sec3, text="不关联任何格式（恢复系统默认）", variable=assoc_var,
+        tk.Radiobutton(sec3, text="不关联任何格式（恢复系统默认）", variable=sv["assoc"],
                        value=ASSOC_NONE, command=on_assoc, bg=BG, fg=TEXT,
                        selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
                        font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(7, 0))
-        tk.Radiobutton(sec3, text="只关联 .apk（最保守）", variable=assoc_var,
+        tk.Radiobutton(sec3, text="只关联 .apk（最保守）", variable=sv["assoc"],
                        value=ASSOC_APK_ONLY, command=on_assoc, bg=BG, fg=TEXT,
                        selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
                        font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(4, 0))
         tk.Radiobutton(sec3, text="关联 .apk 和 .1（支持被重命名的 APK）",
-                       variable=assoc_var, value=ASSOC_WITH_NUM, command=on_assoc,
+                       variable=sv["assoc"], value=ASSOC_WITH_NUM, command=on_assoc,
                        bg=BG, fg=TEXT, selectcolor=FIELD, activebackground=BG,
                        activeforeground=TEXT, font=(FONT, 9), anchor="w").pack(
                            fill="x", padx=10, pady=(4, 0))
@@ -1280,21 +1591,6 @@ class ApkViewer(tk.Tk):
         x = max(0, min(x, dlg.winfo_screenwidth() - w))
         y = max(0, min(y, dlg.winfo_screenheight() - h))
         dlg.geometry("+%d+%d" % (x, y))
-
-    def _refresh_settings_dialog(self):
-        """换肤后若设置窗口还开着, 就地重建它的内容(配色刷新), 窗口本身不销毁 -> 不闪。"""
-        dlg = getattr(self, "_settings_dlg", None)
-        if dlg is None or not dlg.winfo_exists():
-            return
-        for w in list(dlg.winfo_children()):
-            w.destroy()
-        self._build_settings_content(dlg)
-        self._layout_settings_dialog(dlg)
-        dlg.deiconify()
-        dlg.lift()
-        dlg.focus_force()
-        dlg.update_idletasks()
-        _settings_mark_write(_top_hwnd_of(dlg))
 
     def _tab_hover(self, idx, entering):
         b = self._tabs[idx]
@@ -1940,19 +2236,25 @@ class ApkViewer(tk.Tk):
         except Exception:
             pass
 
-    def _poll_system_theme(self):
-        """跟随系统时, 每隔几秒探测一次 Windows 深浅色, 变了就换到对应配色。
-        之前只在启动时读一次, 用户中途切换系统主题不会有任何反应。"""
+    def _poll_settings(self):
+        """每秒对一次设置(本进程 + 其它窗口/进程写入的偏好)。
+
+        一处改动, 所有已打开的窗口一起换肤; 跟随系统时系统深浅色变了也自动切。
+        换肤是就地翻译颜色, 不重建控件, 所以轮询频繁也不会闪。
+        """
         try:
-            follow = str(_pref_get("FollowSystem", "1")) != "0"
-            cur = detect_system_theme()
-            if follow and cur != getattr(self, "_sys_theme", None):
-                self._sys_theme = cur
-                self._apply_theme_now(_theme_for_mode(cur))
+            rev = _pref_get("SettingsRev")
+            changed = (rev != getattr(self, "_settings_rev", None))
+            want = _desired_theme()
+            if changed or want != globals().get("CUR_THEME"):
+                self._settings_rev = rev
+                self._sys_theme = detect_system_theme()
+                self._apply_theme_now(want)
+            self._sync_settings_widgets()
         except Exception:
             pass
         try:
-            self.after(4000, self._poll_system_theme)
+            self.after(1000, self._poll_settings)
         except Exception:
             pass
 
@@ -2952,15 +3254,145 @@ def _elevate_install(dst):
         return False
 
 
+def _reg_is_empty(sub):
+    """键里既没有默认值也没有任何值/子键 —— 才允许删。"""
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub, 0, winreg.KEY_READ) as k:
+            try:
+                winreg.QueryValueEx(k, "")
+                return False
+            except OSError:
+                pass
+            try:
+                winreg.EnumValue(k, 0)
+                return False
+            except OSError:
+                pass
+            try:
+                winreg.EnumKey(k, 0)
+                return False
+            except OSError:
+                return True
+    except OSError:
+        return False
+
+
+def _reg_prune_empty(sub):
+    """自底向上删掉已经空了的键。
+
+    只删值不清键的话, regedit 里 .1 这类扩展名键依然"存在", 看起来就像
+    "只关联 .apk 没生效"。
+    """
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub, 0, winreg.KEY_READ) as k:
+            kids, i = [], 0
+            while True:
+                try:
+                    kids.append(sub + "\\" + winreg.EnumKey(k, i))
+                except OSError:
+                    break
+                i += 1
+    except OSError:
+        return
+    for c in kids:
+        _reg_prune_empty(c)
+    if _reg_is_empty(sub):
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+        except OSError:
+            pass
+
+
+# ---- 资源管理器"打开方式"里的残留 (只清 Software\Classes 是不够的) ----
+_EXPLORER = r"Software\Microsoft\Windows\CurrentVersion\Explorer"
+
+
+def _reg_enum_values(sub):
+    import winreg
+    out = []
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub, 0, winreg.KEY_READ) as k:
+            i = 0
+            while True:
+                try:
+                    out.append(winreg.EnumValue(k, i))
+                except OSError:
+                    break
+                i += 1
+    except OSError:
+        pass
+    return out
+
+
+def _purge_openwithlist(base):
+    """把「打开方式」候选列表里指向本程序的 exe 去掉, 并重建 MRUList。"""
+    sub = base + r"\OpenWithList"
+    vals = _reg_enum_values(sub)
+    if not vals:
+        return
+    ours = APP_EXE_NAME.lower()
+    drop = [n for n, v, _t in vals
+            if n.upper() != "MRULIST" and isinstance(v, str)
+            and os.path.basename(v).lower() == ours]
+    if not drop:
+        return
+    for n in drop:
+        _reg_del_value(sub, n)
+    keep = sorted(n for n, v, _t in vals if n not in drop and n.upper() != "MRULIST")
+    if keep:
+        _reg_set(sub, "MRUList", "".join(keep))
+    else:
+        _reg_del_value(sub, "MRUList")
+
+
+def _purge_assoc_toasts():
+    """「已更改默认应用」气泡的残留记录: <ProgID>_<扩展名>。"""
+    sub = _EXPLORER + r"\ApplicationAssociationToasts"
+    ours = (PROGID.lower() + "_", PROGID_DISPATCH.lower() + "_")
+    for n, _v, _t in _reg_enum_values(sub):
+        if n.lower().startswith(ours):
+            _reg_del_value(sub, n)
+
+
+def _purge_explorer_ext(ext, drop_userchoice=True):
+    """清掉 FileExts\\<ext> 下本程序留下的"打开方式/默认应用"记录。
+
+    这是"只关联 .apk 却仍然把 .1 注册着"的真正原因: 用户在「始终用本程序打开」
+    之后, Windows 会在 HKCU\\...\\Explorer\\FileExts\\.1 写 OpenWithProgids /
+    OpenWithList / UserChoice, 它们优先于 Software\\Classes\\.1 的默认值。
+    """
+    base = _EXPLORER + r"\FileExts" + "\\" + ext
+    if not _reg_key_exists(base):
+        return
+    for pid in (PROGID, PROGID_DISPATCH):
+        _reg_del_value(base + r"\OpenWithProgids", pid)
+    _purge_openwithlist(base)
+    if drop_userchoice:
+        uc = base + r"\UserChoice"
+        if _reg_get(uc, "ProgID") in (PROGID, PROGID_DISPATCH):
+            _reg_del_tree(uc)
+    _reg_prune_empty(base + r"\OpenWithProgids")
+    _reg_prune_empty(base + r"\OpenWithList")
+    _reg_prune_empty(base)
+
+
 def _restore_numeric_assoc(backup_key):
-    """把 .0~.9 从智能分发器还原回接管前的默认程序。"""
-    classes = r"Software\Classes"
-    _restore_exts(_assoc_backup_key(), _EXTS_NUM)
-    _reg_del_tree(r"%s\%s" % (classes, PROGID_DISPATCH))
+    """把 .0~.9 从智能分发器还原回接管前的默认程序, 并清掉打开方式里的残留。"""
+    _restore_exts(backup_key, _EXTS_NUM)
+    _reg_del_tree(r"%s\%s" % (r"Software\Classes", PROGID_DISPATCH))
+    _purge_assoc_toasts()
+    for ext in _EXTS_NUM:
+        _purge_explorer_ext(ext)
 
 
 def _restore_exts(backup_key, exts):
-    """把给定扩展名从本程序接管还原回原默认程序(默认值 + OpenWithProgids)。"""
+    """把给定扩展名从本程序接管还原回原默认程序(默认值 + OpenWithProgids)。
+
+    还原完还会剪掉被清空的子键/扩展名键 —— 否则 regedit 里 ".1" 依然存在,
+    看上去就像"只关联 .apk 没生效"。
+    """
     classes = r"Software\Classes"
     for ext in exts:
         sub = r"%s\%s" % (classes, ext)
@@ -2968,6 +3400,10 @@ def _restore_exts(backup_key, exts):
         has_our_open = any(_reg_get(sub + r"\OpenWithProgids", pid) is not None
                            for pid in (PROGID, PROGID_DISPATCH))
         if cur not in (PROGID, PROGID_DISPATCH) and not has_our_open:
+            # 默认值已经不是我们的, 但可能还留着早期版本写的空 OpenWithProgids
+            # (regedit 里".1"依然存在 => 看着像没生效), 照样剪掉再说。
+            _reg_prune_empty(sub + r"\OpenWithProgids")
+            _reg_prune_empty(sub)
             continue
         bak = _reg_get(backup_key, ext.lstrip("."))
         if bak:
@@ -2978,6 +3414,8 @@ def _restore_exts(backup_key, exts):
             _reg_del_value(sub + r"\OpenWithProgids", pid)
         if (_reg_get(sub + r"\DefaultIcon") or "").lower().find("apk-info-viewer") >= 0:
             _reg_del_tree(sub + r"\DefaultIcon")
+        _reg_prune_empty(sub + r"\OpenWithProgids")
+        _reg_prune_empty(sub)
 
 
 def _remove_assoc(backup_key):
@@ -2986,6 +3424,9 @@ def _remove_assoc(backup_key):
     _reg_del_tree(r"%s\%s" % (classes, PROGID))
     _reg_del_tree(r"%s\%s" % (classes, PROGID_DISPATCH))
     _restore_exts(backup_key, _EXTS)
+    _purge_assoc_toasts()
+    for ext in _EXTS:
+        _purge_explorer_ext(ext)
 
 
 def _write_assoc(dst, portable=False, mode=None):
@@ -3026,7 +3467,10 @@ def _write_assoc(dst, portable=False, mode=None):
         _reg_set(r"%s\%s\shell\RenameApp\command" % (classes, PROGID_DISPATCH), "",
                  '"%s" %s "%%1"' % (app_exe, _DISPATCH_RENAME))
     else:
+        # 只关联 .apk: .0~.9 与智能分发器必须彻底退场(含"打开方式"里的残留),
+        # 否则 Windows 会继续用 FileExts 里的旧记录把 .1 交给本程序。
         _restore_numeric_assoc(backup_key)
+        _reg_del_value(r"%s\.apk\OpenWithProgids" % classes, PROGID_DISPATCH)
     _reg_del_tree(r"%s\%s\shell\ViewInfo" % (classes, PROGID))     # 旧版留下的重复动词
     _reg_del_tree(r"%s\.apk\shell\ApkSee" % classes)
     for ext in (_EXTS if mode == ASSOC_WITH_NUM else _EXTS_APK):
@@ -3040,6 +3484,11 @@ def _write_assoc(dst, portable=False, mode=None):
         _reg_set(sub, "", pid)
         _reg_set(sub + r"\DefaultIcon", "", icon)
         _reg_set(sub + r"\OpenWithProgids", pid, "")
+    if mode == ASSOC_WITH_NUM:
+        # 数字扩展名统一走分发器: 把"打开方式"里指向主程序 ProgID 的旧值换成有效的情况下
+        for ext in _EXTS_NUM:
+            _reg_del_value(_EXPLORER + r"\FileExts" + "\\" + ext + r"\OpenWithProgids",
+                           PROGID)
     for i in range(0, 10):                                         # 早期版本留下的双扩展名键
         _reg_del_tree(r"%s\.apk.%d" % (classes, i))
     if portable:
@@ -3160,9 +3609,10 @@ def _preinstall_uninstall_old(dst):
 
     # 旧卸载项 / 右键菜单 / .apk 关联一次清掉, 并还原旧版接管前的默认程序;
     # 紧接着的 install_to() 会重新登记, 备份链不会断。
-    # 全新安装(没有旧登记)时不要动注册表, 免得把很久以前的备份翻出来。
+    # 关键: 覆盖安装【不能】顺手删掉 HKCU\Software\ApkSee —— 那里面存着用户的
+    # 主题配色 / 跟随系统 / 关联格式, 删了就等于"升级一次设置全丢"。
     if had_old:
-        _uninstall_registry()
+        _uninstall_registry(keep_settings=True)
     _diag("preinstall.old_removed targets=%d had_old=%s" % (len(targets), had_old))
     return True, None
 
@@ -3284,8 +3734,12 @@ def _do_install(dst):
 
 
 # ---------- 卸载 ----------
-def _uninstall_registry(portable=False):
-    """移除关联(把用户原来的默认程序还原回去)、右键菜单、控制面板项。"""
+def _uninstall_registry(portable=False, keep_settings=False):
+    """移除关联(把用户原来的默认程序还原回去)、右键菜单、控制面板项。
+
+    keep_settings=True 用于"覆盖安装": 升级只清程序登记, 不碰用户的设置
+    (主题配色 / 跟随系统 / 关联格式都记在 HKCU\\Software\\ApkSee 里)。
+    """
     classes = r"Software\Classes"
     backup_key = _PORTABLE_BACKUPKEY if portable else _BACKUPKEY
     for pid in (PROGID, PROGID_DISPATCH):
@@ -3304,12 +3758,18 @@ def _uninstall_registry(portable=False):
             _reg_del_value(sub + r"\OpenWithProgids", pid)
         if (_reg_get(sub + r"\DefaultIcon") or "").lower().find("apk-info-viewer") >= 0:
             _reg_del_tree(sub + r"\DefaultIcon")
+        _reg_prune_empty(sub + r"\OpenWithProgids")
+        _reg_prune_empty(sub)
+    _purge_assoc_toasts()
+    for ext in _EXTS:
+        _purge_explorer_ext(ext)
     if portable:
         _refresh_shell()
         return
     _reg_del_tree(r"%s\AppUserModelId\%s" % (classes, _AUMID))
     _reg_del_tree(_UNINST_KEY)
-    _reg_del_tree(_SETTINGS)                       # 含 InstallPath 与备份
+    if not keep_settings:
+        _reg_del_tree(_SETTINGS)                   # 含 InstallPath 与备份
     _refresh_shell()
 
 
