@@ -1,6 +1,23 @@
-APK INFO VIEWER 2.0.2
+APK INFO VIEWER 2.0.3
 
 变更:
+2.0.3
+- **文件关联不再误伤 .prt.1**: Windows 双击只看最后一段扩展名, 复合扩展名
+  `.apk.1` 无法对真实的 `x.apk.1` 生效。改为把 `.0`~`.9` 注册到新的
+  `ApkSee.dispatch` ProgID, 由智能分发器二次判断:
+  文件名剥掉末尾任意层 `.数字` / `(数字)` 后要以 apk 结尾(独立成段),
+  且文件内容是 ZIP/APK, 才打开查看器。
+- 覆盖 `base.apk / base.apk.1 / base.apk(1).1 / base.apk.1.1 / base.apk.0 /
+  base.apk(3).1 / base.apk(15).1 / base.apk.1(3).1 / base.apk.1.1.1 /
+  base.apk(1)(1).1` 全部格式; 新增 `.0`。
+- 非 APK(如 `model.prt.1`)按扩展名链 `.prt.1` → `.1` 找回接管前的默认程序并转发,
+  找不到就弹系统「打开方式」, 绝不用查看器硬打开。
+- 注册时备份每个扩展名原来的默认程序, 卸载时逐个还原; 安装版与绿色版使用
+  不同的备份键, 互不干扰。
+- 绿色版两个 bat 改成薄封装, 调用 exe 的 `--register-assoc` / `--unregister-assoc`,
+  和安装版共用同一套规则。
+- 产物文件名同步为 `APK-INFO-VIEWER-2.0.3-Setup.exe` / `APK-INFO-VIEWER-2.0.3-绿色版.zip`。
+
 2.0.2
 - **修复窗口启动时先在左上角闪一下**: 主窗口 / 安装窗 / 卸载窗都改为
   `withdraw()` → 完成布局与居中计算 → `deiconify()`, 窗口第一次可见时已经在正确位置。

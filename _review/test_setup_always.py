@@ -7,7 +7,7 @@ import sys
 import time
 from ctypes import wintypes
 
-SETUP = r"F:\WorkSpace\apksee\dist\APK-INFO-VIEWER-2.0.2-Setup.exe"
+SETUP = r"F:\WorkSpace\apksee\dist\APK-INFO-VIEWER-2.0.3-Setup.exe"
 u = ctypes.windll.user32
 u.GetWindowTextLengthW.argtypes = [wintypes.HWND]
 u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
@@ -44,7 +44,7 @@ def main():
                 break
             time.sleep(0.2)
         print("window =", repr(title))
-        ok = title.startswith("安装 APK INFO VIEWER 2.0.2")
+        ok = title.startswith("安装 APK INFO VIEWER 2.0.3")
         print("setup_shows_install_ui:", "PASS" if ok else "FAIL")
         print("RESULT:", "PASS" if ok else "FAIL")
         return 0 if ok else 1

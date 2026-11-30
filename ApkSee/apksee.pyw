@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.0.2"
+APP_VER   = "2.0.3"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -1748,12 +1748,21 @@ class ApkViewer(tk.Tk):
 # =====================================================================
 PUBLISHER    = "APK INFO VIEWER"
 PROGID       = "ApkSee.apk"
+# 数字扩展名(.0/.1/.../.9)不能直接指向主程序: .prt.1 / .stp.1 也会被抢走。
+# 统一指向一个"智能分发器", 它只在【文件名符合 apk 重命名规则 且 内容确实是 APK】
+# 时才打开查看器, 否则原样转给该扩展名原来的默认程序。
+PROGID_DISPATCH = "ApkSee.dispatch"
+_DISPATCH      = "--dispatch"
+_DISPATCH_RENAME = "--dispatch-rename"
 _MENU_NAME   = "查看 APK 信息 (APK Info Viewer)"
 _MENU_RENAME = "一键改名 (APK Info Viewer)"   # 右键菜单第二项
 _AUMID       = "ApkSee.ApkInfoViewer.v2"
-_EXTS        = [".apk"] + [".%d" % i for i in range(1, 10)]
+_EXTS_APK    = [".apk"]
+_EXTS_NUM    = [".%d" % i for i in range(0, 10)]   # 含 .0, 用户给的 apk.0
+_EXTS        = _EXTS_APK + _EXTS_NUM
 _SETTINGS    = r"Software\ApkSee"
 _BACKUPKEY   = r"Software\ApkSee\backup"
+_PORTABLE_BACKUPKEY = r"Software\ApkSeePortableBackup"
 _UNINST_KEY  = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\APK-INFO-VIEWER"
 APP_EXE_NAME = "APK-INFO-VIEWER.exe"
 UNINST_NAME  = "uninstall.exe"
@@ -1767,6 +1776,57 @@ PORTABLE_MARK = "portable.txt"        # 绿色版标记: exe 旁边有它就不�
 _OWN_FILES = {APP_EXE_NAME.lower(), UNINST_NAME.lower(), MARK_NAME.lower()}
 _OWN_DIRS  = {RUNTIME_DIR.lower()}               # 目录版布局的运行时目录
 _OWN_PREFIX = ".apksee-"                         # 自身留下的临时残片
+
+
+# ---------- APK 重命名格式识别 ----------
+# 用户实际会遇到的名字(全部来自同一份 APK):
+#   xxx.apk / xxx.apk.1 / xxx.apk(1).1 / xxx.apk.1.1 / xxx.apk.0
+#   xxx.apk(3).1 / xxx.apk(15).1 / xxx.apk.1(3).1 / xxx.apk.1.1.1 / xxx.apk(1)(1).1
+# 共同特征: 把末尾的「.数字」和「(数字)」一层层剥掉后, 剩下的部分以 apk 结尾。
+# .prt.1 剥掉 .1 只剩 .prt, 不匹配, 因此不会被本程序抢走。
+_COPY_TAIL_RE = re.compile(r"\(\d+\)$", re.I)
+_NUM_TAIL_RE  = re.compile(r"\.\d+$")
+
+
+def _strip_apk_tail(s):
+    """剥掉末尾任意层 .数字 / (数字), 返回主干。"""
+    while True:
+        m = _COPY_TAIL_RE.search(s)
+        if m:
+            s = s[:m.start()]
+            continue
+        m = _NUM_TAIL_RE.search(s)
+        if m:
+            s = s[:m.start()]
+            continue
+        return s
+
+
+def _apk_like_name(path):
+    """文件名是否符合 apk 重命名规则(只看名字, 不读内容)。"""
+    name = os.path.basename(path or "")
+    stem = _strip_apk_tail(name)
+    if not stem.lower().endswith("apk"):
+        return False
+    pre = stem[:-3]
+    # apk 要独立成段: base.apk / xxx.apk.1 可以, x.sapk.1 不算
+    return not pre or not pre[-1].isalnum()
+
+
+def _looks_like_apk(path):
+    """内容是否像 APK: ZIP 文件头即可。名字骗人时靠这一关拦住。"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(4)
+        return head[:2] == b"PK" and len(head) == 4 and (
+            head[:4] == b"PK\x03\x04" or head[:4] == b"PK\x05\x06" or
+            head[:4] == b"PK\x07\x08")
+    except OSError:
+        return False
+
+
+def _is_dispatchable_apk(path):
+    return _apk_like_name(path) and _looks_like_apk(path)
 
 
 def _partition_dir(dst):
@@ -2208,6 +2268,109 @@ def _refresh_shell():
         pass
 
 
+# ---------- 智能分发: 非 APK 交给原来的默认程序 ----------
+def _assoc_backup_key():
+    """绿色版和安装版用不同的备份键, 免得互相覆盖。"""
+    try:
+        if _is_portable():
+            return _PORTABLE_BACKUPKEY
+    except Exception:
+        pass
+    return _BACKUPKEY
+
+
+def _assoc_command(progid, verb="open"):
+    """问 Shell 要某个 ProgID 的命令行(ASSOCSTR_COMMAND)。"""
+    if sys.platform != "win32" or not progid:
+        return ""
+    try:
+        import ctypes
+        n = ctypes.c_ulong(4096)
+        buf = ctypes.create_unicode_buffer(4096)
+        hr = ctypes.windll.shlwapi.AssocQueryStringW(
+            0, 1, ctypes.c_wchar_p(progid), ctypes.c_wchar_p(verb),
+            buf, ctypes.byref(n))
+        return buf.value if hr == 0 else ""
+    except Exception:
+        return ""
+
+
+def _original_progid(ext):
+    """取回我们接管之前, 这个扩展名原本指向的 ProgID。"""
+    name = ext.lstrip(".").lower()
+    ours = {PROGID.lower(), PROGID_DISPATCH.lower()}
+    candidates = []
+    # 1) 用户当前在「打开方式」里选的默认程序(只读, 不伪造 UserChoice)
+    try:
+        import winreg
+        key = (r"Software\Microsoft\Windows\CurrentVersion\Explorer"
+               r"\FileExts\%s\UserChoice" % ext)
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as k:
+            candidates.append(winreg.QueryValueEx(k, "ProgID")[0])
+    except Exception:
+        pass
+    # 2) 安装/注册时备份下来的旧值
+    candidates.append(_reg_get(_assoc_backup_key(), name) or "")
+    # 3) 系统级 HKCR
+    try:
+        import winreg
+        candidates.append(winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, ext) or "")
+    except Exception:
+        pass
+    for p in candidates:
+        if p and p.lower() not in ours:
+            return p
+    return ""
+
+
+def _open_with_dialog(path):
+    """实在找不到原程序, 就弹系统「打开方式」, 绝不硬塞给 APK 查看器。"""
+    try:
+        import ctypes
+        q = '"%s"' % path
+        ctypes.windll.shell32.ShellExecuteW(
+            None, "open", "rundll32.exe",
+            "shell32.dll,OpenAs_RunDLL " + q, None, 1)
+    except Exception:
+        pass
+
+
+def _ext_chain(path):
+    """从长到短列出文件名里的扩展名链: model.prt.1 -> ['.prt.1', '.1']。"""
+    parts = os.path.basename(path).lower().split(".")
+    out = []
+    for i in range(1, len(parts)):
+        ext = "." + ".".join(parts[i:])
+        if ext not in out:
+            out.append(ext)
+    return out
+
+
+def _forward_to_original(path):
+    """把文件原样交给接管前的默认程序。"""
+    chain = _ext_chain(path)
+    if not chain:
+        _open_with_dialog(path)
+        return
+    progid = ""
+    for ext in chain:                              # 先看 .prt.1, 再看 .1
+        progid = _original_progid(ext)
+        if progid:
+            break
+    cmd = _assoc_command(progid) if progid else ""
+    if cmd and PROGID.lower() not in cmd.lower() and PROGID_DISPATCH.lower() not in cmd.lower():
+        q = '"%s"' % path
+        for token in ("%1", "%L", "%V", "%l", "%v"):
+            cmd = cmd.replace(token, q)
+        cmd = cmd.replace("%*", "").strip()
+        try:
+            subprocess.Popen(cmd)
+            return
+        except Exception:
+            pass
+    _open_with_dialog(path)
+
+
 # ---------- 盘符 / 默认安装位置 ----------
 def _fixed_drives():
     """所有本地固定磁盘的盘符, 如 ['C:\\', 'D:\\', ...]。"""
@@ -2335,15 +2498,21 @@ def _elevate_install(dst):
         return False
 
 
-def _write_assoc(dst):
-    """登记 .apk / .1-.9 关联 + 右键菜单 + 控制面板卸载项, 全部写 HKCU。"""
+def _write_assoc(dst, portable=False):
+    """登记 .apk 与 .0-.9 关联 + 右键菜单, 全部写 HKCU。
+
+    .apk 直接指向主程序; .0-.9 指向智能分发器 ProgID, 避免 .prt.1 被抢走。
+    portable=True 时只写文件关联, 不写卸载项/InstallPath/AUMID。
+    """
     app_exe = os.path.join(dst, APP_EXE_NAME)
     uninst = os.path.join(dst, UNINST_NAME)
     icon = '"%s",0' % app_exe
     open_cmd = '"%s" "%%1"' % app_exe
     classes = r"Software\Classes"
-    _reg_set(r"%s\%s" % (classes, PROGID), "", APP_NAME)
-    _reg_set(r"%s\%s\DefaultIcon" % (classes, PROGID), "", icon)
+    backup_key = _PORTABLE_BACKUPKEY if portable else _BACKUPKEY
+    for pid in (PROGID, PROGID_DISPATCH):
+        _reg_set(r"%s\%s" % (classes, pid), "", APP_NAME)
+        _reg_set(r"%s\%s\DefaultIcon" % (classes, pid), "", icon)
     _reg_set(r"%s\%s\shell\open" % (classes, PROGID), "", _MENU_NAME)
     _reg_set(r"%s\%s\shell\open\command" % (classes, PROGID), "", open_cmd)
     # 右键第二项: 一键改名。open 是默认动词排在首位, RenameApp 紧随其后。
@@ -2351,20 +2520,30 @@ def _write_assoc(dst):
     _reg_set(r"%s\%s\shell\RenameApp" % (classes, PROGID), "", _MENU_RENAME)
     _reg_set(r"%s\%s\shell\RenameApp\command" % (classes, PROGID), "",
              '"%s" --rename "%%1"' % app_exe)
+    # 分发器也有右键菜单, 但只对"真 APK"生效; 其它文件会被转发给原程序。
+    _reg_set(r"%s\%s\shell\open" % (classes, PROGID_DISPATCH), "", _MENU_NAME)
+    _reg_set(r"%s\%s\shell\open\command" % (classes, PROGID_DISPATCH), "",
+             '"%s" %s "%%1"' % (app_exe, _DISPATCH))
+    _reg_set(r"%s\%s\shell\RenameApp" % (classes, PROGID_DISPATCH), "", _MENU_RENAME)
+    _reg_set(r"%s\%s\shell\RenameApp\command" % (classes, PROGID_DISPATCH), "",
+             '"%s" %s "%%1"' % (app_exe, _DISPATCH_RENAME))
     _reg_del_tree(r"%s\%s\shell\ViewInfo" % (classes, PROGID))     # 旧版留下的重复动词
     _reg_del_tree(r"%s\.apk\shell\ApkSee" % classes)
     for ext in _EXTS:
         sub = r"%s\%s" % (classes, ext)
+        pid = PROGID if ext in _EXTS_APK else PROGID_DISPATCH
         cur = _reg_get(sub)
-        if cur and cur != PROGID:                                  # 覆盖前记下用户原来的默认程序
+        if cur and cur not in (PROGID, PROGID_DISPATCH):            # 覆盖前记下原来的默认程序
             name = ext.lstrip(".")
-            if _reg_get(_BACKUPKEY, name) is None:
-                _reg_set(_BACKUPKEY, name, cur)
-        _reg_set(sub, "", PROGID)
+            if _reg_get(backup_key, name) is None:
+                _reg_set(backup_key, name, cur)
+        _reg_set(sub, "", pid)
         _reg_set(sub + r"\DefaultIcon", "", icon)
-        _reg_set(sub + r"\OpenWithProgids", PROGID, "")
-    for i in range(1, 10):                                         # 早期版本留下的双扩展名键
+        _reg_set(sub + r"\OpenWithProgids", pid, "")
+    for i in range(0, 10):                                         # 早期版本留下的双扩展名键
         _reg_del_tree(r"%s\.apk.%d" % (classes, i))
+    if portable:
+        return
     _reg_set(r"%s\AppUserModelId\%s" % (classes, _AUMID), "ApplicationName", APP_NAME)
     _reg_set(r"%s\AppUserModelId\%s" % (classes, _AUMID), "IconUri", app_exe)
     # 控制面板 -> 程序和功能
@@ -2592,23 +2771,29 @@ def _do_install(dst):
 
 
 # ---------- 卸载 ----------
-def _uninstall_registry():
+def _uninstall_registry(portable=False):
     """移除关联(把用户原来的默认程序还原回去)、右键菜单、控制面板项。"""
     classes = r"Software\Classes"
-    _reg_del_tree(r"%s\%s" % (classes, PROGID))
+    backup_key = _PORTABLE_BACKUPKEY if portable else _BACKUPKEY
+    for pid in (PROGID, PROGID_DISPATCH):
+        _reg_del_tree(r"%s\%s" % (classes, pid))
     for ext in _EXTS:
         sub = r"%s\%s" % (classes, ext)
         if not _reg_key_exists(sub):
             continue
         name = ext.lstrip(".")
-        bak = _reg_get(_BACKUPKEY, name)
+        bak = _reg_get(backup_key, name)
         if bak:
             _reg_set(sub, "", bak)                 # 还原成本程序接管之前的那个
-        elif _reg_get(sub) == PROGID:
+        elif _reg_get(sub) in (PROGID, PROGID_DISPATCH):
             _reg_del_value(sub, "")
-        _reg_del_value(sub + r"\OpenWithProgids", PROGID)
+        for pid in (PROGID, PROGID_DISPATCH):
+            _reg_del_value(sub + r"\OpenWithProgids", pid)
         if (_reg_get(sub + r"\DefaultIcon") or "").lower().find("apk-info-viewer") >= 0:
             _reg_del_tree(sub + r"\DefaultIcon")
+    if portable:
+        _refresh_shell()
+        return
     _reg_del_tree(r"%s\AppUserModelId\%s" % (classes, _AUMID))
     _reg_del_tree(_UNINST_KEY)
     _reg_del_tree(_SETTINGS)                       # 含 InstallPath 与备份
@@ -3185,6 +3370,44 @@ if __name__ == "__main__":
             except Exception:
                 pass
         sys.exit(0 if ok else 1)
+
+    # --- 绿色版注册表脚本调用: "<exe>" --register-assoc / --unregister-assoc ---
+    # 两个 bat 只做薄封装, 真正的注册逻辑跟安装版共用一份, 不会出现两套规则。
+    if "--register-assoc" in flags or "--unregister-assoc" in flags:
+        try:
+            if "--register-assoc" in flags:
+                _write_assoc(os.path.dirname(os.path.abspath(sys.executable)), portable=True)
+            else:
+                _uninstall_registry(portable=True)
+            sys.exit(0)
+        except Exception as e:
+            try:
+                messagebox.showerror("文件关联设置失败", str(e))
+            except Exception:
+                pass
+            sys.exit(1)
+
+    # --- 数字扩展名的智能分发 ---
+    # Windows 只按最后一段扩展名(.1/.2/...)关联, 没法直接注册 .apk.1 这种复合键。
+    # 所以这里二次确认: 名字像 APK 且内容确实是 ZIP 才打开查看器;
+    # .prt.1 / .stp.1 之类原样转给原来的默认程序。
+    if _DISPATCH in flags or _DISPATCH_RENAME in flags:
+        key = _DISPATCH_RENAME if _DISPATCH_RENAME in flags else _DISPATCH
+        target = _arg_value(argv, key)
+        if not target or not os.path.isfile(target):
+            sys.exit(1)
+        if not _is_dispatchable_apk(target):
+            _forward_to_original(target)
+            sys.exit(0)
+        if key == _DISPATCH_RENAME:
+            ok, msg = rename_by_app_cli(target)
+            if not ok:
+                try:
+                    messagebox.showerror("一键改名失败", msg)
+                except Exception:
+                    pass
+            sys.exit(0 if ok else 1)
+        pos = [target]
 
     # --- 卸载 ---
     if "--uninstall" in flags or exe_name == UNINST_NAME:

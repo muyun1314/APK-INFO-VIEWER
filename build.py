@@ -112,6 +112,10 @@ PORTABLE_NOTE = """这是一个标记文件, 请不要删除。
 
 想要 apk 双击关联和右键菜单, 运行同目录下的「添加注册表.bat」;
 不想用了运行「卸载注册表.bat」, 两个脚本都只动 HKCU, 不需要管理员权限。
+
+关联规则: .apk 直接打开; .1~.9 走智能分发, 只有文件名符合 apk 重命名格式
+(如 xxx.apk.1 / xxx.apk(3).1 / xxx.apk.1.1.1 / xxx.apk.0) 且内容确实是 APK
+时才用本程序打开, .prt.1 这类文件会转给原来的默认程序。
 """
 
 
@@ -125,42 +129,34 @@ if not exist "%EXE%" (
   pause
   exit /b 1
 )
-echo 正在登记 APK INFO VIEWER 2.0.0 的文件关联...
-set "OLD="
-for /f "tokens=2,*" %%A in ('reg query "HKCU\\Software\\Classes\\.apk" /ve 2^>nul') do set "OLD=%%B"
-reg add "HKCU\\Software\\ApkSeePortableBackup" /v ApkDefault /d "%OLD%" /f >nul
-reg add "HKCU\\Software\\Classes\\ApkSee.apk" /ve /d "APK INFO VIEWER" /f >nul
-reg add "HKCU\\Software\\Classes\\ApkSee.apk\\DefaultIcon" /ve /d "\\"%EXE%\\",0" /f >nul
-reg add "HKCU\\Software\\Classes\\ApkSee.apk\\shell\\open" /ve /d "查看 APK 信息 (APK Info Viewer)" /f >nul
-reg add "HKCU\\Software\\Classes\\ApkSee.apk\\shell\\open\\command" /ve /d "\\"%EXE%\\" \\"%%1\\"" /f >nul
-reg add "HKCU\\Software\\Classes\\ApkSee.apk\\shell\\RenameApp" /ve /d "一键改名 (APK Info Viewer)" /f >nul
-reg add "HKCU\\Software\\Classes\\ApkSee.apk\\shell\\RenameApp\\command" /ve /d "\\"%EXE%\\" --rename \\"%%1\\"" /f >nul
-for %%E in (apk 1 2 3 4 5 6 7 8 9) do (
-  reg add "HKCU\\Software\\Classes\\.%%E" /ve /d "ApkSee.apk" /f >nul
-  reg add "HKCU\\Software\\Classes\\.%%E\\DefaultIcon" /ve /d "\\"%EXE%\\",0" /f >nul
-  reg add "HKCU\\Software\\Classes\\.%%E\\OpenWithProgids" /v ApkSee.apk /d "" /f >nul
+echo 正在登记 APK INFO VIEWER 的文件关联...
+"%EXE%" --register-assoc
+if errorlevel 1 (
+  echo 登记失败。
+  pause
+  exit /b 1
 )
-echo 完成。双击 apk 会用本程序打开；右键 apk 第二项可一键改名。
+echo 完成。双击 apk 会用本程序打开；右键第二项可一键改名。
+echo 数字后缀（.1/.2/...）只有文件名含 apk 且内容确实是 APK 才会打开本程序。
 pause
 """
 
 REG_DEL_BAT = """@echo off
 chcp 936 >nul
-setlocal EnableDelayedExpansion
-echo 正在撤销 APK INFO VIEWER 的文件关联...
-set "OLD="
-for /f "tokens=2,*" %%A in ('reg query "HKCU\\Software\\ApkSeePortableBackup" /v ApkDefault 2^>nul') do set "OLD=%%B"
-reg delete "HKCU\\Software\\Classes\\ApkSee.apk" /f >nul 2>&1
-for %%E in (apk 1 2 3 4 5 6 7 8 9) do (
-  reg delete "HKCU\\Software\\Classes\\.%%E\\OpenWithProgids" /v ApkSee.apk /f >nul 2>&1
-  reg delete "HKCU\\Software\\Classes\\.%%E\\DefaultIcon" /f >nul 2>&1
-  if defined OLD (
-    reg add "HKCU\\Software\\Classes\\.%%E" /ve /d "!OLD!" /f >nul 2>&1
-  ) else (
-    reg delete "HKCU\\Software\\Classes\\.%%E" /ve /f >nul 2>&1
-  )
+setlocal
+set "EXE=%~dp0APK-INFO-VIEWER.exe"
+if not exist "%EXE%" (
+  echo 找不到主程序: %EXE%
+  pause
+  exit /b 1
 )
-reg delete "HKCU\\Software\\ApkSeePortableBackup" /f >nul 2>&1
+echo 正在撤销 APK INFO VIEWER 的文件关联...
+"%EXE%" --unregister-assoc
+if errorlevel 1 (
+  echo 撤销失败。
+  pause
+  exit /b 1
+)
 echo 完成。文件关联和右键菜单已撤销，绿色版本身未删除。
 pause
 """
