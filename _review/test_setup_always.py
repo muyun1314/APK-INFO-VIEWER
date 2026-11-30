@@ -7,12 +7,29 @@ import sys
 import time
 from ctypes import wintypes
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_200 import windows  # noqa: E402
-
-SETUP = r"F:\WorkSpace\apksee\dist\APK-INFO-VIEWER-Setup.exe"
+SETUP = r"F:\WorkSpace\apksee\dist\APK-INFO-VIEWER-2.0.1-Setup.exe"
 u = ctypes.windll.user32
+u.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 u.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+
+
+def install_windows():
+    got = []
+
+    def cb(h, _lp):
+        if u.IsWindowVisible(h):
+            n = u.GetWindowTextLengthW(h)
+            if n:
+                b = ctypes.create_unicode_buffer(n + 1)
+                u.GetWindowTextW(h, b, n + 1)
+                if "安装 APK INFO VIEWER" in b.value:
+                    got.append((h, b.value))
+        return True
+
+    proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    u.EnumWindows(proto(cb), 0)
+    return got
 
 
 def main():
@@ -21,31 +38,13 @@ def main():
     hwnd, title = 0, ""
     try:
         for _ in range(100):
-            ws = windows()                       # 只看以 "APK INFO VIEWER" 开头的窗
+            ws = install_windows()
             if ws:
                 hwnd, title = ws[0]
                 break
             time.sleep(0.2)
-        # windows() 只收 APK INFO VIEWER 前缀; 安装窗标题是 "安装 APK INFO VIEWER 2.0.0"
-        # 所以单独再枚举一次全部窗口确认。
-        if not hwnd:
-            allw = []
-
-            def cb(h, _lp):
-                n = u.GetWindowTextLengthW(h)
-                if n and u.IsWindowVisible(h):
-                    b = ctypes.create_unicode_buffer(n + 1)
-                    u.GetWindowTextW(h, b, n + 1)
-                    if "APK INFO VIEWER" in b.value.upper():
-                        allw.append((h, b.value))
-                return True
-
-            proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-            u.EnumWindows(proto(cb), 0)
-            if allw:
-                hwnd, title = allw[0]
         print("window =", repr(title))
-        ok = title.startswith("安装 APK INFO VIEWER 2.0.0")
+        ok = title.startswith("安装 APK INFO VIEWER 2.0.1")
         print("setup_shows_install_ui:", "PASS" if ok else "FAIL")
         print("RESULT:", "PASS" if ok else "FAIL")
         return 0 if ok else 1

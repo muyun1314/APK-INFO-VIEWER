@@ -5,8 +5,8 @@
   安装后的主程序, 每次启动仍要往 %TEMP% 解 41MB。所以先构一个目录版(payload)。
 
   阶段 1  pyinstaller --onedir   -> _payload/APK-INFO-VIEWER/{exe, _internal}
-  阶段 2  pyinstaller --onefile  -> dist/APK-INFO-VIEWER-Setup.exe      ← 安装版(单 exe)
-  阶段 3  复制 payload + portable.txt -> dist/APK-INFO-VIEWER-2.0.0-绿色版.zip
+  阶段 2  pyinstaller --onefile  -> dist/APK-INFO-VIEWER-<版本>-Setup.exe  ← 安装版(单 exe)
+  阶段 3  复制 payload + portable.txt -> dist/APK-INFO-VIEWER-<版本>-绿色版.zip
 
 用法:
   python build.py              # 三阶段全做
@@ -90,13 +90,14 @@ def build_payload():
 def build_setup():
     if not os.path.isdir(os.path.join(PAYLOAD_TREE, "_internal")):
         sys.exit("先跑一次 `python build.py payload`")
+    name = "APK-INFO-VIEWER-%s-Setup" % version()
     run([sys.executable, "-m", "PyInstaller"] + COMMON + [
-        "--onefile", "--name", "APK-INFO-VIEWER-Setup",
+        "--onefile", "--name", name,
         "--add-data", PAYLOAD_TREE + ";payload",
         "--distpath", FINAL_DIST, "--workpath", os.path.join(ROOT, "build_setup"),
         ENTRY,
     ])
-    exe = os.path.join(FINAL_DIST, "APK-INFO-VIEWER-Setup.exe")
+    exe = os.path.join(FINAL_DIST, name + ".exe")
     print("\n安装版: %s  (%.1f MB)" % (exe, os.path.getsize(exe) / 1048576.0))
 
 

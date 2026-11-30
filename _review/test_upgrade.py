@@ -1,8 +1,7 @@
 # -*- coding: utf-8 -*-
-"""覆盖安装卸载旧版逻辑: 旧清单里的删干净, 外来文件不动, 新版文件铺好。
+"""覆盖安装卸载旧版逻辑: 分别模拟 1.9.9 / 2.0.0 两种旧清单。
 
-不碰真实注册表: 把 _uninstall_registry / _write_assoc / _make_shortcuts 替换成
-空实现, 只验证文件层面的精确卸载与安全保留。
+不碰真实注册表: 把注册表读写全部替换成空实现, 只验证文件层面的精确卸载与安全保留。
 """
 import importlib.machinery
 import importlib.util
@@ -32,7 +31,7 @@ m._reg_del_tree = lambda *a, **k: None
 m._reg_key_exists = lambda *a, **k: False
 
 
-def main():
+def run_case(old_ver):
     base = tempfile.mkdtemp(prefix="apksee-upgrade-")
     src = os.path.join(base, "src")
     os.makedirs(src)
@@ -63,13 +62,13 @@ def main():
         with open(os.path.join(dst, rel), "wb") as f:
             f.write(data)
     with open(os.path.join(dst, "install.info"), "w", encoding="utf-8") as f:
-        f.write("path=" + dst + "\nversion=1.9.9\n")
+        f.write("path=" + dst + "\nversion=" + old_ver + "\n")
         f.write(m._MANIFEST_SEP + "\n")
         for rel in list(old) + ["install.info"]:
             f.write(rel.replace("/", "\\") + "\n")
 
     ok, msg = m.install_to(dst)
-    print("install_to:", ok, msg)
+    print("[%s] install_to: %s" % (old_ver, ok))
     assert ok, msg
 
     checks = []
@@ -91,24 +90,34 @@ def main():
     checks.append(("新版清单已写入", os.path.isfile(os.path.join(dst, "install.info"))))
     with open(os.path.join(dst, "install.info"), encoding="utf-8") as f:
         manifest = f.read()
-    checks.append(("清单记录版本 2.0.0", "version=2.0.0" in manifest))
+    checks.append(("清单记录版本 2.0.1", "version=2.0.1" in manifest))
     checks.append(("清单没把外来文件算进去", "我的笔记.txt" not in manifest))
+    shutil.rmtree(base, ignore_errors=True)
+    return checks
+
+
+def main():
+    bad = []
+    for old_ver in ("1.9.9", "2.0.0"):
+        checks = run_case(old_ver)
+        for name, good in checks:
+            print(("  PASS " if good else "  FAIL ") + "[%s] %s" % (old_ver, name))
+        bad += ["%s: %s" % (old_ver, n) for n, g in checks if not g]
 
     # 默认安装路径应自动沿用旧版登记的位置
-    fake_old = os.path.join(base, "old-install", "APK-INFO-VIEWER")
-    os.makedirs(fake_old)
+    fake_old = os.path.join(tempfile.gettempdir(), "apksee-fake-old-install", "APK-INFO-VIEWER")
+    os.makedirs(fake_old, exist_ok=True)
     with open(os.path.join(fake_old, "APK-INFO-VIEWER.exe"), "wb") as f:
         f.write(b"OLD")
     m._reg_get = lambda key, name, default=None: (
         fake_old if name == "InstallPath" else default)
-    checks.append(("默认路径自动沿用旧版位置", m._default_install_dir() == fake_old))
-    checks.append(("旧版位置识别", m._detected_old_install() == fake_old))
-
-    bad = [name for name, good in checks if not good]
+    checks = [("默认路径自动沿用旧版位置", m._default_install_dir() == fake_old),
+              ("旧版位置识别", m._detected_old_install() == fake_old)]
     for name, good in checks:
         print(("  PASS " if good else "  FAIL ") + name)
-    print("RESULT:", "PASS" if not bad else "FAIL (" + str(len(bad)) + ")")
-    shutil.rmtree(base, ignore_errors=True)
+    bad += [n for n, g in checks if not g]
+
+    print("RESULT:", "PASS" if not bad else "FAIL (%d)" % len(bad))
     return 1 if bad else 0
 
 

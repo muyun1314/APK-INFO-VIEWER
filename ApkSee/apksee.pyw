@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.0.0"
+APP_VER   = "2.0.1"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -564,7 +564,7 @@ class ApkViewer(tk.Tk):
             need += b.winfo_reqwidth()
         need += 8 * 6 + 14 * 2 + 30   # 按钮间隙 + 左右 padx + 余量
         self.minsize(need, 430)
-        self.geometry("%dx%d" % (max(670, need), 650))
+        _center(self, max(670, need), 650)
 
     # ---- 基础 ----
     _AUMID = "ApkSee.ApkInfoViewer.v2"
@@ -2893,10 +2893,22 @@ def uninstall_all(dst, silent=False, gui=False, on_file=None):
 
 # ---------- 界面 ----------
 def _center(win, w, h):
+    """第一个窗口居中; 同时开多个就依次错开, 全关掉后再开回到正中间。
+
+    用"当前桌面上已有几个本程序窗口"当偏移量, 不需要跨进程共享计数器:
+    窗口关掉后枚举数量自然归零, 下次自然是居中位置。
+    """
     try:
-        sw = win.winfo_screenwidth()
-        sh = win.winfo_screenheight()
-        win.geometry("%dx%d+%d+%d" % (w, h, max(0, (sw - w) // 2), max(0, (sh - h) // 3)))
+        sw, sh = win.winfo_screenwidth(), win.winfo_screenheight()
+        try:
+            n = len(_app_windows())
+        except Exception:
+            n = 0
+        step = n % 5
+        x = max(0, (sw - w) // 2 + step * 28)
+        y = max(0, (sh - h) // 2 + step * 24)
+        x, y = min(x, max(0, sw - w)), min(y, max(0, sh - h))
+        win.geometry("%dx%d+%d+%d" % (w, h, x, y))
     except Exception:
         pass
 
