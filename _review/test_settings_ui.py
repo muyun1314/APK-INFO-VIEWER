@@ -104,6 +104,12 @@ m._write_assoc(r"D:\app", mode=m.ASSOC_APK_ONLY)
 check("num off: .apk", g(classes + r"\.apk"), m.PROGID)
 check("num off: .1 restored", g(classes + r"\.1"), "PTC.Creo")
 check("num off: dispatch gone", exists(classes + "\\" + m.PROGID_DISPATCH), False)
+# 再切到“不关联任何格式”
+m._write_assoc(r"D:\app", mode=m.ASSOC_NONE)
+check("none: .apk restored", g(classes + r"\.apk"), "Old.Apk")
+check("none: .1 restored", g(classes + r"\.1"), "PTC.Creo")
+check("none: progid gone", exists(classes + "\\" + m.PROGID), False)
+check("none: dispatch gone", exists(classes + "\\" + m.PROGID_DISPATCH), False)
 
 if fail:
     print("FAILED %d:" % len(fail))

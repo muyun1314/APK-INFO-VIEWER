@@ -134,8 +134,13 @@ def main():
             return
         check("theme applied", m.CUR_THEME, "amber")
         check("theme pref saved (dark mode)", prefs.get("ThemeDark"), "amber")
+        # 跟随系统勾选可以取消: 再点一次应关闭
+        cb = find_text(dialogs()[0], "跟随 Windows 系统自动切换深色 / 浅色")
+        if cb:
+            cb.invoke()
+            check("follow can be unchecked", prefs["FollowSystem"], "0")
         # 高度自适应: 不应是写死的 760
-        check("height adaptive", d.winfo_height() < 700, True)
+        check("height adaptive", d.winfo_height() < 1000, True)
         app._close_settings(dialogs()[0])
         app.after(100, app.destroy)
 

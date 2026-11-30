@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.0.5"
+APP_VER   = "2.0.6"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -382,6 +382,7 @@ def detect_system_theme():
 _PREFS_FILE = "apksee.settings.json"
 ASSOC_APK_ONLY = "apk_only"
 ASSOC_WITH_NUM = "apk_num"
+ASSOC_NONE = "none"
 
 
 def _is_portable():
@@ -1075,7 +1076,8 @@ class ApkViewer(tk.Tk):
         if self.current_path:
             self.load(self.current_path)
         self.update_idletasks()
-        self._refresh_settings_dialog()
+        # 延迟刷新设置窗口, 避免在控件回调里销毁它(会导致勾选框"取消不掉")。
+        self.after(30, self._refresh_settings_dialog)
 
     def _close_settings(self, dlg):
         hw = _top_hwnd_of(dlg)
@@ -1138,19 +1140,36 @@ class ApkViewer(tk.Tk):
                 t = str(_pref_get("Theme", "light"))
                 self._apply_theme_now(t if t in THEMES else "light")
 
-        def on_dark_theme(cb):
-            name = cb.get()
+        def on_dark_theme(name):
             if name in THEMES:
                 _pref_set("ThemeDark", name)
                 if follow_var.get() and getattr(self, "_sys_theme", None) == "dark":
                     self._apply_theme_now(name)
 
-        def on_light_theme(cb):
-            name = cb.get()
+        def on_light_theme(name):
             if name in THEMES:
                 _pref_set("ThemeLight", name)
                 if follow_var.get() and getattr(self, "_sys_theme", None) == "light":
                     self._apply_theme_now(name)
+
+        def _chip_row(parent, caption, names, current, on_pick):
+            """一行配色小样: 色块 + 中文名, 点选即生效(替代丑丑的下拉框)。"""
+            tk.Label(parent, text=caption, bg=BG, fg=TEXT2, font=(FONT, 9, "bold"),
+                     anchor="w").pack(fill="x", pady=(7, 3))
+            row = tk.Frame(parent, bg=BG)
+            row.pack(fill="x")
+            for nm in names:
+                t = THEMES[nm]
+                sel = (nm == current)
+                chip = tk.Frame(row, bg=CARD, highlightthickness=1,
+                                highlightbackground=ACCENT if sel else STROKE, cursor="hand2")
+                chip.pack(side="left", padx=(0, 7), pady=2)
+                sw = tk.Canvas(chip, width=34, height=34, bg=CARD, highlightthickness=0)
+                sw.pack(padx=6, pady=(6, 0))
+                sw.create_rectangle(2, 2, 32, 32, fill=t["ACCENT"], outline=t["STROKE"])
+                tk.Label(chip, text=t["LABEL"], bg=CARD, fg=TEXT, font=(FONT, 8),
+                         cursor="hand2").pack(padx=3, pady=(2, 6))
+                chip.bind("<Button-1>", lambda e, nm=nm, pick=on_pick: pick(nm))
 
         def on_assoc():
             mode = assoc_var.get()
@@ -1177,7 +1196,7 @@ class ApkViewer(tk.Tk):
         box = tk.Frame(sec1, bg=BG)
         box.pack(fill="x", padx=10, pady=(0, 8))
         hsb = ttk.Scrollbar(box, orient="horizontal", style="DarkS.Horizontal.TScrollbar")
-        cv = tk.Canvas(box, bg=BG, highlightthickness=0, width=496, height=150,
+        cv = tk.Canvas(box, bg=BG, highlightthickness=0, width=496, height=120,
                        xscrollcommand=hsb.set)
         hsb.config(command=cv.xview)
         cv.pack(side="top", fill="x", expand=True)
@@ -1219,34 +1238,31 @@ class ApkViewer(tk.Tk):
                        font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=7)
         tk.Label(sec2, text="开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。",
                  bg=BG, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", padx=10, pady=(0, 5))
-        mode_row = tk.Frame(sec2, bg=BG)
-        mode_row.pack(fill="x", padx=10, pady=(0, 7))
-        dark_cb = ttk.Combobox(mode_row, values=THEME_ORDER, state="readonly", width=16)
-        dark_cb.set(str(_pref_get("ThemeDark", "dark")))
-        dark_cb.bind("<<ComboboxSelected>>", lambda e: on_dark_theme(dark_cb))
-        dark_cb.pack(side="left")
-        tk.Label(mode_row, text="深色时", bg=BG, fg=TEXT2, font=(FONT, 9)).pack(side="left", padx=(2, 10))
-        light_cb = ttk.Combobox(mode_row, values=THEME_ORDER, state="readonly", width=16)
-        light_cb.set(str(_pref_get("ThemeLight", "light")))
-        light_cb.bind("<<ComboboxSelected>>", lambda e: on_light_theme(light_cb))
-        light_cb.pack(side="left")
-        tk.Label(mode_row, text="浅色时", bg=BG, fg=TEXT2, font=(FONT, 9)).pack(side="left", padx=(2, 0))
+        dark_themes = [n for n in THEME_ORDER if THEMES[n]["DARK"]]
+        light_themes = [n for n in THEME_ORDER if not THEMES[n]["DARK"]]
+        _chip_row(sec2, "深色时使用", dark_themes, str(_pref_get("ThemeDark", "dark")), on_dark_theme)
+        _chip_row(sec2, "浅色时使用", light_themes, str(_pref_get("ThemeLight", "light")), on_light_theme)
 
         # ---- 3. 关联格式 ----
         sec3 = tk.LabelFrame(dlg, text=" 3. 关联格式 ", bg=BG, fg=TEXT,
                              font=(FONT, 10, "bold"), bd=1,
                              highlightbackground=STROKE)
         sec3.pack(fill="x", padx=18, pady=(0, 8))
+        tk.Radiobutton(sec3, text="不关联任何格式（恢复系统默认）", variable=assoc_var,
+                       value=ASSOC_NONE, command=on_assoc, bg=BG, fg=TEXT,
+                       selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
+                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(7, 0))
         tk.Radiobutton(sec3, text="只关联 .apk（最保守）", variable=assoc_var,
                        value=ASSOC_APK_ONLY, command=on_assoc, bg=BG, fg=TEXT,
                        selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
-                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(7, 0))
+                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(4, 0))
         tk.Radiobutton(sec3, text="关联 .apk 和 .1（支持被重命名的 APK）",
                        variable=assoc_var, value=ASSOC_WITH_NUM, command=on_assoc,
                        bg=BG, fg=TEXT, selectcolor=FIELD, activebackground=BG,
                        activeforeground=TEXT, font=(FONT, 9), anchor="w").pack(
                            fill="x", padx=10, pady=(4, 0))
         note = ("说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n"
+                "不关联：清掉本程序对 .apk / .0~.9 的接管, 恢复系统原来的默认程序。\n"
                 "只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n"
                 "关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\n"
                 "model.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。")
@@ -2945,7 +2961,14 @@ def _elevate_install(dst):
 def _restore_numeric_assoc(backup_key):
     """把 .0~.9 从智能分发器还原回接管前的默认程序。"""
     classes = r"Software\Classes"
-    for ext in _EXTS_NUM:
+    _restore_exts(_assoc_backup_key(), _EXTS_NUM)
+    _reg_del_tree(r"%s\%s" % (classes, PROGID_DISPATCH))
+
+
+def _restore_exts(backup_key, exts):
+    """把给定扩展名从本程序接管还原回原默认程序(默认值 + OpenWithProgids)。"""
+    classes = r"Software\Classes"
+    for ext in exts:
         sub = r"%s\%s" % (classes, ext)
         cur = _reg_get(sub)
         has_our_open = any(_reg_get(sub + r"\OpenWithProgids", pid) is not None
@@ -2961,7 +2984,14 @@ def _restore_numeric_assoc(backup_key):
             _reg_del_value(sub + r"\OpenWithProgids", pid)
         if (_reg_get(sub + r"\DefaultIcon") or "").lower().find("apk-info-viewer") >= 0:
             _reg_del_tree(sub + r"\DefaultIcon")
+
+
+def _remove_assoc(backup_key):
+    """不关联任何格式: 删掉本程序 ProgID, 并把 .apk / .0~.9 全部还原回原默认程序。"""
+    classes = r"Software\Classes"
+    _reg_del_tree(r"%s\%s" % (classes, PROGID))
     _reg_del_tree(r"%s\%s" % (classes, PROGID_DISPATCH))
+    _restore_exts(backup_key, _EXTS)
 
 
 def _write_assoc(dst, portable=False, mode=None):
@@ -2972,6 +3002,11 @@ def _write_assoc(dst, portable=False, mode=None):
     portable=True 时只写文件关联, 不写卸载项/InstallPath/AUMID。
     """
     mode = mode or str(_pref_get("AssocMode", ASSOC_WITH_NUM))
+    if mode == ASSOC_NONE:
+        # 不关联任何格式: 删掉本程序 ProgID, 把 .apk / .0~.9 全部还原回原默认程序。
+        _remove_assoc(_PORTABLE_BACKUPKEY if portable else _BACKUPKEY)
+        _refresh_shell()
+        return
     app_exe = os.path.join(dst, APP_EXE_NAME)
     uninst = os.path.join(dst, UNINST_NAME)
     icon = '"%s",0' % app_exe
