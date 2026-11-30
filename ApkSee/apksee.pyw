@@ -450,6 +450,83 @@ def _theme_thumb(name):
             return None
 
 
+# 设置窗口单实例标记: 跨进程也能找到已经开着的那个设置窗口。
+_SETTINGS_MARK = os.path.join(tempfile.gettempdir(), "apksee_settings_window.json")
+
+
+def _settings_mark_read():
+    try:
+        with io.open(_SETTINGS_MARK, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _settings_mark_write(hwnd):
+    try:
+        tmp = _SETTINGS_MARK + ".%d.tmp" % os.getpid()
+        with io.open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"hwnd": int(hwnd), "pid": os.getpid(), "ts": time.time()}, f)
+        os.replace(tmp, _SETTINGS_MARK)
+    except Exception:
+        pass
+
+
+def _settings_mark_clear(hwnd=0):
+    try:
+        d = _settings_mark_read()
+        if not hwnd or int(d.get("hwnd", 0) or 0) == int(hwnd):
+            os.remove(_SETTINGS_MARK)
+    except OSError:
+        pass
+
+
+def _settings_window_hwnd():
+    """返回还活着的设置窗口 HWND; 标记失效则顺手清掉。"""
+    d = _settings_mark_read()
+    hw = int(d.get("hwnd", 0) or 0)
+    if not hw:
+        return 0
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        u.IsWindow.argtypes = [wintypes.HWND]
+        u.IsWindow.restype = ctypes.c_bool
+        u.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        u.GetWindowTextLengthW.restype = ctypes.c_int
+        u.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        if not u.IsWindow(wintypes.HWND(hw)):
+            _settings_mark_clear()
+            return 0
+        n = u.GetWindowTextLengthW(wintypes.HWND(hw))
+        buf = ctypes.create_unicode_buffer(n + 1)
+        u.GetWindowTextW(wintypes.HWND(hw), buf, n + 1)
+        if "设置 - APK INFO" not in buf.value:
+            _settings_mark_clear()
+            return 0
+        return hw
+    except Exception:
+        _settings_mark_clear()
+        return 0
+
+
+def _top_hwnd_of(win):
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        u.GetAncestor.restype = wintypes.HWND
+        u.GetAncestor.argtypes = [wintypes.HWND, ctypes.c_uint]
+        t = int(u.GetAncestor(wintypes.HWND(int(win.winfo_id())), 2) or 0)
+        return t or int(win.winfo_id())
+    except Exception:
+        try:
+            return int(win.winfo_id())
+        except Exception:
+            return 0
+
+
 apply_theme("light")  # import 时的安全默认值; main() 会按用户设置重新选择
 
 FONT = "Microsoft YaHei UI"
@@ -986,65 +1063,108 @@ class ApkViewer(tk.Tk):
             self.load(self.current_path)
         self.update_idletasks()
 
+    def _close_settings(self, dlg):
+        hw = _top_hwnd_of(dlg)
+        _settings_mark_clear(hw)
+        try:
+            dlg.destroy()
+        except tk.TclError:
+            pass
+
     def _open_settings(self):
-        """设置: 主题配色 / 是否跟随系统 / 关联格式。"""
+        """设置: 主题配色 / 是否跟随系统 / 关联格式。全局只允许一个窗口。"""
+        hw = _settings_window_hwnd()
+        if hw:
+            _activate_hwnd(hw)
+            return
+
         dlg = tk.Toplevel(self)
         dlg.withdraw()
         dlg.title("设置 - " + APP_TITLE)
         dlg.configure(bg=BG)
-        dlg.transient(self)
-        dlg.resizable(False, True)
+        dlg.transient(self)             # 始终盖在所属主窗口之上
+        dlg.resizable(False, False)
+
         cur = globals().get("CUR_THEME", "light")
-        theme_idx = THEME_ORDER.index(cur) if cur in THEME_ORDER else 0
-        theme_var = tk.IntVar(value=theme_idx)
+        cur_idx = THEME_ORDER.index(cur) if cur in THEME_ORDER else 0
+        theme_var = tk.IntVar(value=cur_idx)
         follow_var = tk.IntVar(value=1 if str(_pref_get("FollowSystem", "1")) != "0" else 0)
         assoc_var = tk.StringVar(value=str(_pref_get("AssocMode", ASSOC_WITH_NUM)))
         thumbs = []
 
-        dlg.geometry("520x760")
-        head = tk.Label(dlg, text="设置", bg=BG, fg=TEXT, font=(FONT, 15, "bold"))
-        head.pack(anchor="w", padx=18, pady=(14, 8))
+        def reopen():
+            self._close_settings(dlg)
+            self.after(60, self._open_settings)
 
-        # ---- 1. 主题配色 ----
+        def on_theme(idx):
+            name = THEME_ORDER[idx]
+            # 手选主题就意味着不再跟随系统, 否则下一秒又会被系统主题覆盖回去。
+            if follow_var.get():
+                follow_var.set(0)
+            _pref_set("FollowSystem", "0")
+            _pref_set("Theme", name)
+            self._apply_theme_now(name)
+            reopen()
+
+        def on_follow():
+            on = bool(follow_var.get())
+            _pref_set("FollowSystem", "1" if on else "0")
+            chosen = detect_system_theme() if on else str(_pref_get("Theme", "light"))
+            if chosen not in THEMES:
+                chosen = "light"
+            self._apply_theme_now(chosen)
+            reopen()
+
+        def on_assoc():
+            mode = assoc_var.get()
+            _pref_set("AssocMode", mode)
+            try:
+                if _apply_assoc_setting(mode):
+                    self._toast("关联格式已更新")
+            except Exception as e:
+                messagebox.showwarning("关联设置", "偏好已保存，但写入文件关联失败：\n%s" % e,
+                                       parent=dlg)
+
+        head = tk.Label(dlg, text="设置", bg=BG, fg=TEXT, font=(FONT, 15, "bold"))
+        head.pack(anchor="w", padx=18, pady=(12, 6))
+
+        # ---- 1. 主题配色: 图片在上, 文字在下, 横向滚动 ----
         sec1 = tk.LabelFrame(dlg, text=" 1. 主题颜色 ", bg=BG, fg=TEXT,
                              font=(FONT, 10, "bold"), bd=1,
                              highlightbackground=STROKE)
         sec1.pack(fill="x", padx=18, pady=(0, 8))
-        hint = tk.Label(sec1, text="选择一套配色，左侧预览可直观看到效果", bg=BG,
-                        fg=MUTED, font=(FONT, 9))
-        hint.pack(anchor="w", padx=10, pady=(4, 2))
+        tk.Label(sec1, text="选中即生效；手选配色会自动关闭「跟随系统」", bg=BG,
+                 fg=MUTED, font=(FONT, 8)).pack(anchor="w", padx=10, pady=(4, 2))
         box = tk.Frame(sec1, bg=BG)
         box.pack(fill="x", padx=10, pady=(0, 8))
-        cv = tk.Canvas(box, bg=BG, highlightthickness=0, width=496, height=230)
-        sb = ttk.Scrollbar(box, orient="vertical", command=cv.yview,
-                           style="DarkS.Vertical.TScrollbar")
-        cv.configure(yscrollcommand=sb.set)
-        cv.pack(side="left", fill="both", expand=True)
-        sb.pack(side="right", fill="y")
+        hsb = ttk.Scrollbar(box, orient="horizontal", style="DarkS.Horizontal.TScrollbar")
+        cv = tk.Canvas(box, bg=BG, highlightthickness=0, width=496, height=150,
+                       xscrollcommand=hsb.set)
+        hsb.config(command=cv.xview)
+        cv.pack(side="top", fill="x", expand=True)
+        hsb.pack(side="bottom", fill="x")
         cards = tk.Frame(cv, bg=BG)
         cv.create_window((0, 0), window=cards, anchor="nw")
         for i, name in enumerate(THEME_ORDER):
             t = THEMES[name]
-            row = tk.Frame(cards, bg=CARD, bd=0, highlightthickness=1,
-                           highlightbackground=STROKE)
-            row.pack(fill="x", padx=4, pady=4)
-            tk.Radiobutton(row, variable=theme_var, value=i, bg=CARD, fg=TEXT,
-                           selectcolor=ACCENT, activebackground=CARD_H,
-                           font=(FONT, 9)).pack(side="left", padx=(10, 6))
+            card = tk.Frame(cards, bg=CARD, highlightthickness=1,
+                            highlightbackground=ACCENT if i == cur_idx else STROKE)
             img = _theme_thumb(name)
             if img is not None:
                 thumbs.append(img)
-                tk.Label(row, image=img, bg=CARD).pack(side="left", pady=6)
+                lab = tk.Label(card, image=img, bg=CARD, cursor="hand2")
+                lab.pack(side="top", padx=6, pady=(6, 2))
+                lab.bind("<Button-1>", lambda e, idx=i: on_theme(idx))
             else:
-                tk.Frame(row, width=160, height=84, bg=t["BG"]).pack(side="left", pady=6)
-            info = tk.Frame(row, bg=CARD)
-            info.pack(side="left", padx=10, pady=6)
-            tk.Label(info, text=t["LABEL"], bg=CARD, fg=TEXT,
-                     font=(FONT, 10, "bold"), anchor="w").pack(anchor="w")
-            tk.Label(info, text="主色 %s" % t["ACCENT"], bg=CARD, fg=MUTED,
-                     font=(MONO, 8), anchor="w").pack(anchor="w", pady=(4, 0))
-            tk.Label(info, text="背景 %s" % t["BG"], bg=CARD, fg=MUTED,
-                     font=(MONO, 8), anchor="w").pack(anchor="w", pady=(2, 0))
+                tk.Frame(card, width=160, height=84, bg=t["BG"]).pack(side="top", padx=6, pady=6)
+            bottom = tk.Frame(card, bg=CARD)
+            bottom.pack(side="top", fill="x", padx=6, pady=(0, 6))
+            tk.Radiobutton(bottom, variable=theme_var, value=i, command=lambda idx=i: on_theme(idx),
+                           bg=CARD, fg=TEXT, selectcolor=ACCENT, activebackground=CARD_H,
+                           font=(FONT, 8)).pack(side="left")
+            tk.Label(bottom, text=t["LABEL"], bg=CARD, fg=TEXT,
+                     font=(FONT, 9, "bold"), cursor="hand2").pack(side="left", padx=(2, 0))
+            card.pack(side="left", padx=(4, 0), pady=4)
         cards.update_idletasks()
         cv.configure(scrollregion=cv.bbox("all"))
         dlg._thumbs = thumbs          # 必须留引用, 否则 PhotoImage 被 GC 后预览变空白
@@ -1055,11 +1175,11 @@ class ApkViewer(tk.Tk):
                              highlightbackground=STROKE)
         sec2.pack(fill="x", padx=18, pady=(0, 8))
         tk.Checkbutton(sec2, text="跟随 Windows 系统自动切换深色 / 浅色",
-                       variable=follow_var, bg=BG, fg=TEXT, selectcolor=FIELD,
-                       activebackground=BG, activeforeground=TEXT,
-                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=8)
+                       variable=follow_var, command=on_follow, bg=BG, fg=TEXT,
+                       selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
+                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=7)
         tk.Label(sec2, text="开启后忽略上面的主题选择；关闭时使用上面选中的配色。",
-                 bg=BG, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", padx=10)
+                 bg=BG, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", padx=10, pady=(0, 7))
 
         # ---- 3. 关联格式 ----
         sec3 = tk.LabelFrame(dlg, text=" 3. 关联格式 ", bg=BG, fg=TEXT,
@@ -1067,41 +1187,42 @@ class ApkViewer(tk.Tk):
                              highlightbackground=STROKE)
         sec3.pack(fill="x", padx=18, pady=(0, 8))
         tk.Radiobutton(sec3, text="只关联 .apk（最保守）", variable=assoc_var,
-                       value=ASSOC_APK_ONLY, bg=BG, fg=TEXT, selectcolor=FIELD,
-                       activebackground=BG, activeforeground=TEXT,
-                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(8, 0))
-        tk.Radiobutton(sec3, text="关联 .apk 和 .1（支持被重命名的 APK）",
-                       variable=assoc_var, value=ASSOC_WITH_NUM, bg=BG, fg=TEXT,
+                       value=ASSOC_APK_ONLY, command=on_assoc, bg=BG, fg=TEXT,
                        selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
-                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(4, 0))
+                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(7, 0))
+        tk.Radiobutton(sec3, text="关联 .apk 和 .1（支持被重命名的 APK）",
+                       variable=assoc_var, value=ASSOC_WITH_NUM, command=on_assoc,
+                       bg=BG, fg=TEXT, selectcolor=FIELD, activebackground=BG,
+                       activeforeground=TEXT, font=(FONT, 9), anchor="w").pack(
+                           fill="x", padx=10, pady=(4, 0))
         note = ("说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n"
                 "只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n"
                 "关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\n"
                 "model.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。")
         tk.Label(sec3, text=note, bg=BG, fg=MUTED, font=(FONT, 8),
-                 justify="left", anchor="w").pack(fill="x", padx=10, pady=(6, 10))
-
-        def apply_all():
-            idx = int(theme_var.get())
-            name = THEME_ORDER[idx] if 0 <= idx < len(THEME_ORDER) else "light"
-            _pref_set("Theme", name)
-            _pref_set("FollowSystem", "1" if follow_var.get() else "0")
-            _pref_set("AssocMode", assoc_var.get())
-            chosen = detect_system_theme() if follow_var.get() else name
-            self._apply_theme_now(chosen)
-            try:
-                _apply_assoc_setting(assoc_var.get())
-            except Exception as e:
-                messagebox.showwarning("关联设置", "偏好已保存，但写入文件关联失败：\n%s" % e,
-                                       parent=dlg)
-            dlg.destroy()
+                 justify="left", anchor="w").pack(fill="x", padx=10, pady=(5, 7))
 
         btns = tk.Frame(dlg, bg=BG)
-        btns.pack(fill="x", padx=18, pady=(2, 14))
-        RButton(btns, "取消", command=dlg.destroy, kind="ghost").pack(side="right")
-        RButton(btns, "应用", command=apply_all, kind="primary").pack(side="right", padx=(0, 8))
+        btns.pack(fill="x", padx=18, pady=(0, 10))
+        RButton(btns, "关闭", command=lambda: self._close_settings(dlg),
+                kind="ghost").pack(side="right")
+
+        # 高度按内容自适应, 再以主窗口为中心定位; transient 保证只在主窗口之上。
         dlg.update_idletasks()
+        h = min(dlg.winfo_reqheight(), dlg.winfo_screenheight() - 80)
+        dlg.geometry("520x%d" % h)
+        dlg.update_idletasks()
+        x = self.winfo_rootx() + (self.winfo_width() - 520) // 2
+        y = self.winfo_rooty() + (self.winfo_height() - h) // 2
+        x = max(0, min(x, dlg.winfo_screenwidth() - 520))
+        y = max(0, min(y, dlg.winfo_screenheight() - h))
+        dlg.geometry("+%d+%d" % (x, y))
+        dlg.protocol("WM_DELETE_WINDOW", lambda: self._close_settings(dlg))
         dlg.deiconify()
+        dlg.lift()
+        dlg.focus_force()
+        dlg.update_idletasks()
+        _settings_mark_write(_top_hwnd_of(dlg))
 
     def _tab_hover(self, idx, entering):
         b = self._tabs[idx]
