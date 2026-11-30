@@ -1532,7 +1532,7 @@ class ApkViewer(tk.Tk):
                     except tk.TclError:
                         pass
                     return
-                if tries > 150:                      # ~30s
+                if tries > 450:                      # ~90s: 安全软件首次扫描可能要几十秒
                     done(False, "更新超时：可能被安全软件或外壳卡住了")
                     return
                 try:

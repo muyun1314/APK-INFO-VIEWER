@@ -34,8 +34,13 @@ FAILS = []
 # 用 python 直接跑脚本时 _install_dir() 认不出"已安装"(它要求 sys.executable 就在安装目录里),
 # 会退回到 python.exe 所在目录, 把 .apk 的打开命令写成 python 目录下的 exe。
 # 这里显式指向真实安装目录, 才是用户双击时的真实情况。
-INSTALL_DIR = r"F:\Program Files\APK-INFO-VIEWER"
-if os.path.isdir(INSTALL_DIR):
+INSTALL_DIR = (mod._reg_get(mod._SETTINGS, "InstallPath") or "").strip()
+if not (INSTALL_DIR and os.path.isfile(os.path.join(INSTALL_DIR, mod.APP_EXE_NAME))):
+    for cand in (r"F:\Program\APK-INFO-VIEWER", r"F:\Program Files\APK-INFO-VIEWER"):
+        if os.path.isfile(os.path.join(cand, mod.APP_EXE_NAME)):
+            INSTALL_DIR = cand
+            break
+if INSTALL_DIR and os.path.isdir(INSTALL_DIR):
     mod._install_dir = lambda: INSTALL_DIR
 
 
