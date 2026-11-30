@@ -52,8 +52,8 @@ def main():
                 break
             time.sleep(0.2)
         print("title =", repr(title))
-        ok_title = title == "APK INFO VIEWER 2.0.1"
-        # 安装界面标题是"安装 APK INFO VIEWER 2.0.1", 出现它就说明绿色版误入安装流程
+        ok_title = title == "APK INFO VIEWER 2.0.2"
+        # 安装界面标题是"安装 APK INFO VIEWER 2.0.2", 出现它就说明绿色版误入安装流程
         ok_no_install = not title.startswith("安装 ")
         print("title_has_version:", "PASS" if ok_title else "FAIL")
         print("no_install_dialog:", "PASS" if ok_no_install else "FAIL")

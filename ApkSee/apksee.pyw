@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.0.1"
+APP_VER   = "2.0.2"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -521,6 +521,7 @@ class ApkViewer(tk.Tk):
     def __init__(self, path=None, theme=None):
         apply_theme(theme or detect_system_theme())
         super().__init__()
+        self.withdraw()                 # 先别显示, 等算好居中位置再 deiconify, 否则会先在左上角闪一下
         self.title(APP_TITLE)
         self.geometry("670x650")
         self.configure(bg=BG)
@@ -554,6 +555,8 @@ class ApkViewer(tk.Tk):
         self.after(500, self._activation_poll)
         if path:
             self.load(path)
+        self.deiconify()                # 位置已经摆好, 现在才真正显示
+        self.update_idletasks()
 
     def _fit_width(self):
         """默认窗口 670x650 (含标题栏); 最小宽度按按钮行收紧。"""
@@ -2929,6 +2932,7 @@ def _set_icon(win):
 def _installer_ui():
     """安装界面。返回安装目录; 用户取消返回 None。"""
     root = tk.Tk()
+    root.withdraw()                     # 布局/定位都做完再显示, 避免左上角闪现
     root.title("安装 %s %s" % (APP_NAME, APP_VER))
     root.resizable(False, False)
     _set_icon(root)
@@ -3031,6 +3035,7 @@ def _installer_ui():
     ent.focus_set()
     ent.icursor("end")
     root.bind("<Return>", lambda e: do_install())
+    root.deiconify()
     root.mainloop()
     try:
         root.destroy()
@@ -3050,6 +3055,7 @@ def _uninstaller_ui(dst):
     total = len(rels)
 
     root = tk.Tk()
+    root.withdraw()                     # 布局/定位都做完再显示, 避免左上角闪现
     root.title("卸载 %s %s" % (APP_NAME, APP_VER))
     root.resizable(False, False)
     _set_icon(root)
@@ -3137,6 +3143,7 @@ def _uninstaller_ui(dst):
                    width=12, relief="solid", bd=1, bg="#c4712b", fg="#ffffff",
                    activebackground="#a95d1e", activeforeground="#ffffff")
     go.pack(side="right", padx=(0, 8))
+    root.deiconify()
     root.mainloop()
     try:
         root.destroy()

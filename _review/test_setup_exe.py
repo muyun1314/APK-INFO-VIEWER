@@ -9,7 +9,7 @@ from ctypes import wintypes
 
 u = ctypes.windll.user32
 ROOT = r"F:\WorkSpace\apksee"
-SETUP = os.path.join(ROOT, "dist", "APK-INFO-VIEWER-2.0.1-Setup.exe")
+SETUP = os.path.join(ROOT, "dist", "APK-INFO-VIEWER-2.0.2-Setup.exe")
 DST = os.path.join(ROOT, "_s1", "APK-INFO-VIEWER")
 APP = os.path.join(DST, "APK-INFO-VIEWER.exe")
 

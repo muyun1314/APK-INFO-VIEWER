@@ -31,7 +31,7 @@ def rect(h):
 
 
 def our_windows():
-    return [h for h, _t in windows() if _t.startswith("APK INFO VIEWER 2.0.1")]
+    return [h for h, _t in windows() if _t.startswith("APK INFO VIEWER 2.0.2")]
 
 
 def wait_for(n, timeout=12):
@@ -42,6 +42,17 @@ def wait_for(n, timeout=12):
             return ws
         time.sleep(0.2)
     return our_windows()
+
+
+def first_visible_rect(timeout=12):
+    """高频轮询, 抓窗口第一次可见时的位置, 用来验证没有左上角闪现。"""
+    end = time.time() + timeout
+    while time.time() < end:
+        ws = our_windows()
+        if ws:
+            return ws[0], rect(ws[0])
+        time.sleep(0.005)
+    return 0, None
 
 
 def close_all(procs):
@@ -58,14 +69,20 @@ def close_all(procs):
 
 
 def main():
+    # 先清掉上一轮可能残留的本程序窗口, 保证从"零个窗口"开始测
+    close_all([])
+    time.sleep(0.5)
     procs = []
     try:
         p1 = subprocess.Popen([PY, ENTRY, APK1], cwd=ROOT)
         procs.append(p1)
-        ws = wait_for(1)
-        assert ws, "第一个窗口没出现"
+        _h, first_rect = first_visible_rect()
+        assert first_rect, "第一个窗口没出现"
         time.sleep(0.8)
-        r1 = rect(ws[0])
+        r1 = rect(our_windows()[0])
+        no_flash = first_rect[:2] == r1[:2]
+        print("first_visible =", first_rect[:2], "settled =", r1[:2])
+        print("no_left_top_flash:", "PASS" if no_flash else "FAIL")
 
         p2 = subprocess.Popen([PY, ENTRY, APK2], cwd=ROOT)
         procs.append(p2)
@@ -91,6 +108,7 @@ def main():
         close_all(procs)
         procs = []
         time.sleep(1.0)
+        assert not our_windows(), "关闭后仍有残留窗口: %r" % our_windows()
         p3 = subprocess.Popen([PY, ENTRY, APK1], cwd=ROOT)
         procs.append(p3)
         ws = wait_for(1)
@@ -101,7 +119,7 @@ def main():
         print("reopen_after_close =", (x, y))
         print("reopen_back_to_center:", "PASS" if ok_back else "FAIL")
 
-        ok = ok_offset and ok_center and ok_back
+        ok = no_flash and ok_offset and ok_center and ok_back
         print("RESULT:", "PASS" if ok else "FAIL")
         return 0 if ok else 1
     finally:

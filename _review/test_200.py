@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""2.0.1 冒烟: 标题栏版本号 + 拖放 APK 进主窗口。
+"""2.0.2 冒烟: 标题栏版本号 + 拖放 APK 进主窗口。
 
 模拟 Explorer 的 WM_DROPFILES(HDROP), 真跑一遍 hook -> DragQueryFileW -> load()。
 """
@@ -15,7 +15,7 @@ PY = r"C:\Users\D\AppData\Local\Programs\Python\Python312\pythonw.exe"
 ENTRY = os.path.join(ROOT, "ApkSee", "apksee.pyw")
 APK = os.path.abspath(os.path.join(ROOT, "samples", "newpipe.apk"))
 DIAG = os.path.join(os.environ.get("TEMP", r"C:\Windows\Temp"), "apksee_diag.log")
-TITLE = "APK INFO VIEWER 2.0.1"
+TITLE = "APK INFO VIEWER 2.0.2"
 
 u = ctypes.windll.user32
 k32 = ctypes.windll.kernel32

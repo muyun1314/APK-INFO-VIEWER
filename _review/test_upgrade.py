@@ -90,7 +90,7 @@ def run_case(old_ver):
     checks.append(("新版清单已写入", os.path.isfile(os.path.join(dst, "install.info"))))
     with open(os.path.join(dst, "install.info"), encoding="utf-8") as f:
         manifest = f.read()
-    checks.append(("清单记录版本 2.0.1", "version=2.0.1" in manifest))
+    checks.append(("清单记录版本 2.0.2", "version=2.0.2" in manifest))
     checks.append(("清单没把外来文件算进去", "我的笔记.txt" not in manifest))
     shutil.rmtree(base, ignore_errors=True)
     return checks
