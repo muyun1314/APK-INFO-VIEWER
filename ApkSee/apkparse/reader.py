@@ -313,20 +313,43 @@ class ApkReader:
                     if comp: return package+comp if comp.startswith(".") else comp
         return ""
     @staticmethod
+    def _bitmap_head(zf,p):
+        """按文件头认位图。资源路径被混淆掉扩展名时只能靠这个。"""
+        try:
+            with zf.open(p) as f: return f.read(12)
+        except Exception:
+            return b""
+    @staticmethod
     def _load_icon(info,zf,arsc,icon_id,round_id,names):
+        #  MT 管理器这类包把资源名改成无扩展名的乱码(如 ۧ֨ܶ), 且没有 res/ 目录。
+        #  只认扩展名 / 只认 /anydpi-v26/ 的做法会全部落空, 这里改为:
+        #  自适应图标 -> 直接解析 ARSC 指向的 xml 看根标签;
+        #  位图 -> 文件头识别, 在 icon/roundIcon 的全部 density 变体里挑最大的。
         for rid in (icon_id,round_id):
             if not rid: continue
-            xp=arsc.resolve_file_path(rid,prefer_bitmap=False)
-            if xp and xp.lower().endswith(".xml") and "/anydpi-v26/" in xp: info.adaptive_icon=True; break
+            for e in arsc.entries(rid):
+                p=e.value
+                if not p or p not in names or not p.lower().endswith(".xml"): continue
+                try:
+                    d=parse_axml(zf.read(p))
+                    if getattr(getattr(d,"root",None),"tag","")=="adaptive-icon":
+                        info.adaptive_icon=True; break
+                except Exception: pass
+            if info.adaptive_icon: break
         chosen=None; best=-1
         for rid in (icon_id,round_id):
             if not rid: continue
             for e in arsc.entries(rid):
                 p=e.value
-                if p and p in names and _is_bitmap(p):
-                    try: fs=zf.getinfo(p).file_size
-                    except Exception: continue
-                    if fs>best: best,chosen=fs,p
+                if not p or p not in names: continue
+                head=b"" if _is_bitmap(p) else ApkReader._bitmap_head(zf,p)
+                ok=(head[:8]==b"\x89PNG\r\n\x1a\n" or
+                    (head[:4]==b"RIFF" and head[8:12]==b"WEBP") or
+                    head[:3]==b"\xff\xd8\xff")
+                if not (_is_bitmap(p) or ok): continue
+                try: fs=zf.getinfo(p).file_size
+                except Exception: continue
+                if fs>best: best,chosen=fs,p
             if chosen: break
         if chosen is None: chosen=_fallback_icon(names)
         if chosen:
