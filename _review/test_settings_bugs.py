@@ -139,6 +139,8 @@ def main():
         if cb:
             cb.invoke()
             check("follow can be unchecked", prefs["FollowSystem"], "0")
+            cb.invoke()
+            check("follow can be re-checked", prefs["FollowSystem"], "1")
         # 高度自适应: 不应是写死的 760
         check("height adaptive", d.winfo_height() < 1000, True)
         app._close_settings(dialogs()[0])

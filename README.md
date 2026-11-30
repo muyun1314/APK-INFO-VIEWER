@@ -4,13 +4,13 @@
 双击或右键即可 **查看 APK 的信息**（而不是安装或运行它）。
 
 界面为 **米色暖色主题**，紧凑布局；当 Windows 处于深色模式时自动切换为深色配色。
-**标题栏显示当前版本号**（`APK INFO VIEWER 2.0.6`）。同时打开多个窗口会依次错开，
+**标题栏显示当前版本号**（`APK INFO VIEWER 2.0.7`）。同时打开多个窗口会依次错开，
 全部关掉后再打开回到屏幕正中间。
 
 打开文件的方式有三种：**双击关联的 APK 文件**、点击顶部 **「打开 APK」** 按钮，
 或者**把 apk 直接拖进主窗口**（2.0.0 新增，和点按钮效果完全一样）。
 
-**2.0.6 新增设置窗口**（顶部按钮栏最右侧「设置」）：
+**2.0.7 新增设置窗口**（顶部按钮栏最右侧「设置」）：
 
 - **主题颜色**：经典米色、经典深空蓝、清爽工程蓝、护眼深色、低饱和青灰、琥珀暖橙、淡紫科技，
   每套都有配色预览图，切换后界面立即换肤；
@@ -27,7 +27,7 @@
 这类文件，或任意无扩展名的 APK 内容文件）。顶栏提供 6 个操作按钮 + 最右侧「设置」，
 「导出报告」位于标签栏末尾、「签名 / 校验」之后：
 
-> **2.0.6 关联规则**：`.apk` 直接打开查看器；`.0`~`.9` 走智能分发——只有文件名剥掉末尾的
+> **2.0.7 关联规则**：`.apk` 直接打开查看器；`.0`~`.9` 走智能分发——只有文件名剥掉末尾的
 > `.数字` / `(数字)` 后以 `apk` 结尾，**且**文件内容确实是 ZIP/APK 时才打开查看器。
 > `model.prt.1` 这类文件不会被抢走，会转给它原来的默认程序；找不到原程序则弹系统「打开方式」。
 > 支持 `base.apk`、`base.apk.1`、`base.apk(1).1`、`base.apk.1.1`、`base.apk.0`、
@@ -75,7 +75,7 @@ apksee/
 ├── README.md          # 本文件
 ├── dist/
 │   ├── APK-INFO-VIEWER-Setup.exe            # ★ 发布物一：单文件安装包，约 40 MB，免 Python
-│   └── APK-INFO-VIEWER-2.0.6-绿色版.zip      # ★ 发布物二：绿色免安装版，解压即用
+│   └── APK-INFO-VIEWER-2.0.7-绿色版.zip      # ★ 发布物二：绿色免安装版，解压即用
 ├── docs/              # 宣传/使用说明稿
 │   ├── APK-INFO-VIEWER-使用说明.html   # 公众号用：图片 base64 内联，整页复制即可
 │   ├── APK-INFO-VIEWER-使用说明.md     # Markdown 站点用
@@ -116,7 +116,7 @@ D:\Program Files\APK-INFO-VIEWER\
 
 ### 方式一：双击安装包（推荐，目标机器不需要 Python）
 
-`dist\APK-INFO-VIEWER-2.0.6-Setup.exe` —— **单个文件，约 40 MB**，发给别人只需要这一个。
+`dist\APK-INFO-VIEWER-2.0.7-Setup.exe` —— **单个文件，约 40 MB**，发给别人只需要这一个。
 
 双击它直接进**标准安装流程**（没有"绿色模式"）：选安装路径 → 点「安装」→
 装到 `…\APK-INFO-VIEWER`，建桌面/开始菜单快捷方式，登记 `.apk` / `.apk.1~.9` 关联与右键菜单，
@@ -131,7 +131,7 @@ D:\Program Files\APK-INFO-VIEWER\
 
 ### 方式二：绿色免安装版（2.0.0 新增）
 
-`dist\APK-INFO-VIEWER-2.0.6-绿色版.zip` —— **解压到任意目录，双击里面的
+`dist\APK-INFO-VIEWER-2.0.7-绿色版.zip` —— **解压到任意目录，双击里面的
 `APK-INFO-VIEWER.exe` 直接用**。适合不想改系统设置、U 盘随身携带、公司电脑不给装软件的场景。
 
 绿色版与安装版**功能完全一样**，区别只在"不动系统"：
@@ -188,8 +188,8 @@ python build.py portable     :: 只重建绿色版 zip（复用现有 payload）
 
 产物两个：
 
-- **`dist\APK-INFO-VIEWER-2.0.6-Setup.exe`（约 40 MB，单个文件）**
-- **`dist\APK-INFO-VIEWER-2.0.6-绿色版.zip`（约 40 MB，解压即用）**
+- **`dist\APK-INFO-VIEWER-2.0.7-Setup.exe`（约 40 MB，单个文件）**
+- **`dist\APK-INFO-VIEWER-2.0.7-绿色版.zip`（约 40 MB，解压即用）**
 
 文件名带版本号，重新构建不会覆盖 2.0.0 及更早的发布物。
 
@@ -203,8 +203,8 @@ PyInstaller 的 `--onefile` 产物本身就是"自解压包"，里面**没有一
 | 阶段 | 命令 | 产物 | 作用 |
 |---|---|---|---|
 | 1 | `pyinstaller --onedir` | `_payload\APK-INFO-VIEWER\`（约 1005 文件） | 真正的程序，运行时零解压 |
-| 2 | `pyinstaller --onefile --add-data "…\APK-INFO-VIEWER;payload"` | `dist\APK-INFO-VIEWER-2.0.6-Setup.exe` | 单文件安装包，把上面那棵树整个塞进去 |
-| 3 | 复制阶段 1 的树 + 写入 `portable.txt` → 压缩 | `dist\APK-INFO-VIEWER-2.0.6-绿色版.zip` | 绿色版，解压即用、不写系统 |
+| 2 | `pyinstaller --onefile --add-data "…\APK-INFO-VIEWER;payload"` | `dist\APK-INFO-VIEWER-2.0.7-Setup.exe` | 单文件安装包，把上面那棵树整个塞进去 |
+| 3 | 复制阶段 1 的树 + 写入 `portable.txt` → 压缩 | `dist\APK-INFO-VIEWER-2.0.7-绿色版.zip` | 绿色版，解压即用、不写系统 |
 
 安装时从 `sys._MEIPASS\payload` 铺到安装目录，所以：
 
@@ -353,5 +353,6 @@ pythonw ApkSee\apksee.pyw --rename "D:\path\base.apk"
 ## 许可 / 用途
 
 仅供学习与合法地查看你自己拥有的 APK 信息。
+
 
 

@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.0.6"
+APP_VER   = "2.0.7"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -1152,24 +1152,18 @@ class ApkViewer(tk.Tk):
                 if follow_var.get() and getattr(self, "_sys_theme", None) == "light":
                     self._apply_theme_now(name)
 
-        def _chip_row(parent, caption, names, current, on_pick):
-            """一行配色小样: 色块 + 中文名, 点选即生效(替代丑丑的下拉框)。"""
+        def _theme_dropdown(parent, caption, keys, current_key, on_pick):
+            """配色下拉框: 显示中文名, 选中即生效。"""
             tk.Label(parent, text=caption, bg=BG, fg=TEXT2, font=(FONT, 9, "bold"),
                      anchor="w").pack(fill="x", pady=(7, 3))
+            labels = {THEMES[k]["LABEL"]: k for k in keys}
             row = tk.Frame(parent, bg=BG)
             row.pack(fill="x")
-            for nm in names:
-                t = THEMES[nm]
-                sel = (nm == current)
-                chip = tk.Frame(row, bg=CARD, highlightthickness=1,
-                                highlightbackground=ACCENT if sel else STROKE, cursor="hand2")
-                chip.pack(side="left", padx=(0, 7), pady=2)
-                sw = tk.Canvas(chip, width=34, height=34, bg=CARD, highlightthickness=0)
-                sw.pack(padx=6, pady=(6, 0))
-                sw.create_rectangle(2, 2, 32, 32, fill=t["ACCENT"], outline=t["STROKE"])
-                tk.Label(chip, text=t["LABEL"], bg=CARD, fg=TEXT, font=(FONT, 8),
-                         cursor="hand2").pack(padx=3, pady=(2, 6))
-                chip.bind("<Button-1>", lambda e, nm=nm, pick=on_pick: pick(nm))
+            cb = ttk.Combobox(row, values=list(labels.keys()), state="readonly", width=18)
+            cb.set(THEMES[current_key]["LABEL"] if current_key in THEMES else list(labels.keys())[0])
+            cb.bind("<<ComboboxSelected>>",
+                    lambda e: on_pick(labels.get(cb.get(), current_key)))
+            cb.pack(side="left")
 
         def on_assoc():
             mode = assoc_var.get()
@@ -1240,8 +1234,8 @@ class ApkViewer(tk.Tk):
                  bg=BG, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", padx=10, pady=(0, 5))
         dark_themes = [n for n in THEME_ORDER if THEMES[n]["DARK"]]
         light_themes = [n for n in THEME_ORDER if not THEMES[n]["DARK"]]
-        _chip_row(sec2, "深色时使用", dark_themes, str(_pref_get("ThemeDark", "dark")), on_dark_theme)
-        _chip_row(sec2, "浅色时使用", light_themes, str(_pref_get("ThemeLight", "light")), on_light_theme)
+        _theme_dropdown(sec2, "深色时使用", dark_themes, str(_pref_get("ThemeDark", "dark")), on_dark_theme)
+        _theme_dropdown(sec2, "浅色时使用", light_themes, str(_pref_get("ThemeLight", "light")), on_light_theme)
 
         # ---- 3. 关联格式 ----
         sec3 = tk.LabelFrame(dlg, text=" 3. 关联格式 ", bg=BG, fg=TEXT,
@@ -3086,7 +3080,7 @@ def _write_assoc(dst, portable=False, mode=None):
 def _apply_assoc_setting(mode):
     """设置窗口改关联格式后立即生效; 偏好本身由调用方已经写好。"""
     dst = _install_dir()
-    portable = not dst      # 没有明确安装信息时只写文件关联, 不写卸载项, 避免乱登记
+    portable = _is_portable()
     if not dst:
         dst = os.path.dirname(os.path.abspath(sys.executable))
     if not dst:
