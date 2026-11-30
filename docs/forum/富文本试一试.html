@@ -46,7 +46,7 @@
 <p style="font-size:14.5px;line-height:1.85;color:#6b5c48;margin:0 0 16px;padding:13px 15px;background:#fdf8f0;border:1px solid #efe4d2;border-radius:4px;"><span style="color:#c4712b;font-weight:bold;">结论仅供参考。</span>未收录的自定义壳/新型壳可能只给出“未检出 + 结构可疑”，加固结论不等于安全性结论。</p>
 <p style="font-size:18px;font-weight:bold;color:#2b2119;margin:34px 0 14px;padding:9px 0 9px 13px;background:#f7f2e9;border-left:4px solid #c4712b;">六、几个顺手的小功能</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">直接拖进去</span>——从资源管理器把 apk 拖到主窗口，和点「打开 APK」一模一样</p>
-<p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">标题栏带版本号</span>——当前是 2.0.3，一眼就知道自己用的是哪一版</p>
+<p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">标题栏带版本号</span>——当前是 2.0.4，一眼就知道自己用的是哪一版</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">双击任意一行就复制</span>——应用名、包名、路径、每一串指纹，双击即进剪贴板，末尾会有提示条</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">导出报告</span>——存成 txt 或 json，含文件路径和生成时间，方便存档或发给别人核对</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">导出图标</span>——把应用图标存成 png，WebP/JPEG 格式的图标会自动转换</p>
@@ -58,28 +58,33 @@
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">绿色免安装版</span>——解压到任意文件夹，双击 exe 直接进主界面；不写注册表、不建快捷方式、不登记卸载项，U 盘里也能带着走。</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">绿色版自带两个注册表脚本</span>——想获得双击关联 apk 和右键一键改名，运行“添加注册表.bat”；不想用了运行“卸载注册表.bat”，原来的默认程序会还原。</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;">两个版本功能完全一样，区别只在动不动系统设置：要双击关联 apk、要开始菜单和卸载项，用单 exe 安装包；只是想随手查看，用绿色版。</p>
-<p style="font-size:18px;font-weight:bold;color:#2b2119;margin:34px 0 14px;padding:9px 0 9px 13px;background:#f7f2e9;border-left:4px solid #c4712b;">八、2.0.3 新增：只认真正的 APK 改名文件</p>
+<p style="font-size:18px;font-weight:bold;color:#2b2119;margin:34px 0 14px;padding:9px 0 9px 13px;background:#f7f2e9;border-left:4px solid #c4712b;">八、2.0.4 新增：七套配色与设置窗口</p>
+<p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;">顶部按钮栏最右边多了「设置」。主题颜色一共七套：经典米色、经典深空蓝、清爽工程蓝、护眼深色、低饱和青灰、琥珀暖橙、淡紫科技，每套都有预览图，点一下立即换肤，不用重启。</p>
+<p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">深浅色自动切换</span>——可以跟着 Windows 走，也可以固定用选中的配色。</p>
+<p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">关联格式可自己选</span>——只关联 .apk 最保守；关联 .apk + .1 支持被改名的 APK，但由智能分发器二次判断，不会抢走 .prt.1。窗口里直接写明了两种取舍。</p>
+<p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">按钮位置调整</span>——导出报告移到「签名 / 校验」标签后面；APK Logo 下方那圈黑底也去掉了，透明区域直接露出主题卡片色。</p>
+<p style="font-size:18px;font-weight:bold;color:#2b2119;margin:34px 0 14px;padding:9px 0 9px 13px;background:#f7f2e9;border-left:4px solid #c4712b;">九、2.0.3 新增：只认真正的 APK 改名文件</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;">网盘和聊天工具会把 apk 改成 apk.1、apk(3).1、apk.1.1.1 这种名字。Windows 双击时只看最后一段扩展名，所以想让这类文件也能双击打开，就得接管 .1 到 .9。但直接接管会把 .prt.1 这类 3D 图档也一起抢走。</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">智能分发</span>——.1~.9 不再直接指向查看器，而是先过一道判断：文件名剥掉末尾的 .数字 和 (数字) 后要以 apk 结尾，且文件内容确实是 ZIP/APK，两个条件都满足才打开查看器。</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">不误伤其它文件</span>——model.prt.1 之类的文件，名字不含 apk，会原样转给它原来的默认程序；找不到原程序就弹系统「打开方式」，绝不硬塞给本程序。</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 10px;padding-left:22px;">·&nbsp;&nbsp;<span style="color:#c4712b;font-weight:bold;">卸载能还原</span>——接管前先记下每个扩展名原来的默认程序，卸载时逐个还原。</p>
-<p style="font-size:18px;font-weight:bold;color:#2b2119;margin:34px 0 14px;padding:9px 0 9px 13px;background:#f7f2e9;border-left:4px solid #c4712b;">九、安装和卸载</p>
+<p style="font-size:18px;font-weight:bold;color:#2b2119;margin:34px 0 14px;padding:9px 0 9px 13px;background:#f7f2e9;border-left:4px solid #c4712b;">十、安装和卸载</p>
 <p style="margin:0;"><img src="images/setup_1_ui.png" alt="安装界面：一个 exe，选路径即可，实际安装位置实时显示" style="display:block;width:100%;max-width:668px;height:auto;margin:0 auto;border:1px solid #e8dfd0;border-radius:3px;"></p><p style="font-size:13px;line-height:1.6;color:#9b8d7a;text-align:center;margin:8px 0 26px;">安装界面：一个 exe，选路径即可，实际安装位置实时显示</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;">安装包就是<span style="color:#c4712b;font-weight:bold;">一个 exe，约 40MB</span>。双击 → 选安装路径 → 点安装，几秒装完并自动启动，桌面和开始菜单同时建好快捷方式，之后双击 .apk 就直接用它打开。</p>
 <p style="margin:0;"><img src="images/uninst_rolling.png" alt="卸载：逐条滚动显示正在删除哪个文件，删除按钮同步置灰" style="display:block;width:100%;max-width:668px;height:auto;margin:0 auto;border:1px solid #e8dfd0;border-radius:3px;"></p><p style="font-size:13px;line-height:1.6;color:#9b8d7a;text-align:center;margin:8px 0 26px;">卸载：逐条滚动显示正在删除哪个文件，删除按钮同步置灰</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;">卸载走安装目录里的 uninstall.exe，或者控制面板“程序和功能”。</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;">这里有一点值得单独说：<span style="color:#c4712b;font-weight:bold;">卸载只删它自己的文件</span>。安装时会把全部 1007 个文件的相对路径写成一份清单，卸载严格按清单逐条删；目录里如果有你自己放进去的东西，一个都不动；删完还剩东西，目录也原样保留。删除过程会像上图那样逐条滚动，删了什么你全看得见。</p>
-<p style="font-size:18px;font-weight:bold;color:#2b2119;margin:34px 0 14px;padding:9px 0 9px 13px;background:#f7f2e9;border-left:4px solid #c4712b;">十、常见问题</p>
+<p style="font-size:18px;font-weight:bold;color:#2b2119;margin:34px 0 14px;padding:9px 0 9px 13px;background:#f7f2e9;border-left:4px solid #c4712b;">十一、常见问题</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;"><b>Q：会不会把我的 apk 上传到服务器？</b><br>A：不会。全部本地解析，程序不联网。</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;"><b>Q：能安装或运行 apk 吗？</b><br>A：不能，也不打算做。它只负责“看”——不解包 dex、不反编译代码、不安装。</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;"><b>Q：需要装 Python 或别的运行库吗？</b><br>A：不需要。安装包自带运行时，Windows 10 / 11 直接双击可用。</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;"><b>Q：绿色版是不是功能少一些？</b><br>A：不是，解析和导出功能完全一样；只是不写注册表、不建快捷方式，解压到哪都能用。</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;"><b>Q：签名显示“仅 v1”就是破解版吗？</b><br>A：不一定。老应用、F-Droid 官方构建都可能只有 v1。真正要看的是证书 SHA-256 和官方是否一致。</p>
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;"><b>Q：查壳显示“未检出”就安全吗？</b><br>A：只能说明没命中已知的加固特征，不代表这个包没问题。它不做病毒扫描。</p>
-<p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;"><b>Q：会不会把我的 .prt.1 / .stp.1 也抢走？</b><br>A：不会。2.0.3 起数字扩展名走智能分发，只有文件名含 apk 且内容确实是 APK 才打开查看器，其它文件转给原来的默认程序。</p>
+<p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;"><b>Q：会不会把我的 .prt.1 / .stp.1 也抢走？</b><br>A：不会。2.0.4 起数字扩展名走智能分发，只有文件名含 apk 且内容确实是 APK 才打开查看器，其它文件转给原来的默认程序。</p>
 <hr style="border:none;border-top:1px solid #e8dfd0;margin:26px 0;">
 <p style="font-size:15.5px;line-height:1.9;color:#3a3f45;margin:0 0 16px;letter-spacing:.2px;">一句话总结：在把 apk 装到手机之前，先花三秒看清它到底是什么。</p>
-<p style="font-size:13px;line-height:1.9;color:#a89a86;text-align:center;margin:6px 0 0;">APK INFO VIEWER 2.0.3　·　仅解析元数据，不安装、不运行 apk</p>
+<p style="font-size:13px;line-height:1.9;color:#a89a86;text-align:center;margin:6px 0 0;">APK INFO VIEWER 2.0.4　·　仅解析元数据，不安装、不运行 apk</p>
 </div>
 </body>
 </html>

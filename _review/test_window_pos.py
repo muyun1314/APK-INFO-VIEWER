@@ -31,7 +31,7 @@ def rect(h):
 
 
 def our_windows():
-    return [h for h, _t in windows() if _t.startswith("APK INFO VIEWER 2.0.3")]
+    return [h for h, _t in windows() if _t.startswith("APK INFO VIEWER 2.0.4")]
 
 
 def wait_for(n, timeout=12):

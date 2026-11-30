@@ -11,7 +11,7 @@ from PIL import ImageGrab
 
 u = ctypes.windll.user32
 ROOT = r"F:\WorkSpace\apksee"
-SETUP = os.path.join(ROOT, "dist", "APK-INFO-VIEWER-2.0.3-Setup.exe")
+SETUP = os.path.join(ROOT, "dist", "APK-INFO-VIEWER-2.0.4-Setup.exe")
 SHOT = os.path.join(ROOT, "_shot")
 
 

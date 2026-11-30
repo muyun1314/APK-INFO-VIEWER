@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.0.3"
+APP_VER   = "2.0.4"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -302,32 +302,72 @@ def try_activate_existing(path):
     return False
 from apkparse.perms import describe as describe_perm
 
-# ---------- 主题 (浅色=米色暖调 / 深色=科技蓝调, 跟随系统) ----------
+# ---------- 主题 ----------
+# 每套都给出完整语义色: BG2 是顶部按钮栏背景, ACCENT 是主按钮/激活 tab 背景。
 THEMES = {
     "light": {
+        "LABEL": "经典米色",
         "BG": "#f2ece1", "BG2": "#efe8db", "CARD": "#fbf7ef", "CARD_H": "#f3ecdd",
         "FIELD": "#efe7d8", "STROKE": "#ddd0b8", "ACCENT": "#c4712b", "ACCENT_D": "#a95d1e",
         "ACCENT2": "#9a7b4f", "TEXT": "#33291e", "TEXT2": "#6f6353", "MUTED": "#a3947f",
-        "OK": "#3e8f68",
+        "OK": "#3e8f68", "DARK": False,
     },
     "dark": {
+        "LABEL": "经典深空蓝",
         "BG": "#0a0e17", "BG2": "#0d1220", "CARD": "#121a2b", "CARD_H": "#182238",
         "FIELD": "#0e1524", "STROKE": "#223052", "ACCENT": "#4f8ef7", "ACCENT_D": "#3a6fd8",
         "ACCENT2": "#8b5cf6", "TEXT": "#e9eef7", "TEXT2": "#9daabd", "MUTED": "#5d6a84",
-        "OK": "#38c793",
+        "OK": "#38c793", "DARK": True,
+    },
+    "blue": {
+        "LABEL": "清爽工程蓝",
+        "BG": "#F6F8FB", "BG2": "#EFF3F9", "CARD": "#FFFFFF", "CARD_H": "#F3F7FD",
+        "FIELD": "#EDF2F8", "STROKE": "#CBD5E1", "ACCENT": "#2563EB", "ACCENT_D": "#1D4ED8",
+        "ACCENT2": "#3B82F6", "TEXT": "#1E293B", "TEXT2": "#334155", "MUTED": "#64748B",
+        "OK": "#059669", "DARK": False,
+    },
+    "night": {
+        "LABEL": "护眼深色",
+        "BG": "#1A202C", "BG2": "#2D3748", "CARD": "#2D3748", "CARD_H": "#374151",
+        "FIELD": "#242C3A", "STROKE": "#4A5568", "ACCENT": "#3182CE", "ACCENT_D": "#2B6CB0",
+        "ACCENT2": "#63B3ED", "TEXT": "#F7FAFC", "TEXT2": "#E2E8F0", "MUTED": "#A0AEC0",
+        "OK": "#48BB78", "DARK": True,
+    },
+    "teal": {
+        "LABEL": "低饱和青灰",
+        "BG": "#F4F7F6", "BG2": "#E8EFED", "CARD": "#FFFFFF", "CARD_H": "#EFF5F3",
+        "FIELD": "#EDF3F1", "STROKE": "#C7D8D3", "ACCENT": "#0D9488", "ACCENT_D": "#0B7A70",
+        "ACCENT2": "#14B8A6", "TEXT": "#1C3430", "TEXT2": "#334E4A", "MUTED": "#64827D",
+        "OK": "#0F766E", "DARK": False,
+    },
+    "amber": {
+        "LABEL": "琥珀暖橙",
+        "BG": "#FFF9F2", "BG2": "#F8EFE3", "CARD": "#FFFFFF", "CARD_H": "#FCF4E9",
+        "FIELD": "#FAF0E3", "STROKE": "#E6D2B8", "ACCENT": "#D97706", "ACCENT_D": "#B45309",
+        "ACCENT2": "#F59E0B", "TEXT": "#3F2C1A", "TEXT2": "#5C422A", "MUTED": "#927454",
+        "OK": "#4D7C0F", "DARK": False,
+    },
+    "purple": {
+        "LABEL": "淡紫科技",
+        "BG": "#F7F5FC", "BG2": "#EFEAF8", "CARD": "#FFFFFF", "CARD_H": "#F3EFFB",
+        "FIELD": "#F0EBF9", "STROKE": "#D9CFF0", "ACCENT": "#7C3AED", "ACCENT_D": "#6D28D9",
+        "ACCENT2": "#A78BFA", "TEXT": "#2E1E4E", "TEXT2": "#47336B", "MUTED": "#8370A8",
+        "OK": "#0F766E", "DARK": False,
     },
 }
+THEME_ORDER = ("light", "dark", "blue", "night", "teal", "amber", "purple")
 
 
 def apply_theme(name):
-    t = THEMES[name]
+    t = THEMES.get(name) or THEMES["light"]
     for k, v in t.items():
         globals()[k] = v
-    globals()["IS_DARK"] = (name == "dark")
+    globals()["IS_DARK"] = bool(t.get("DARK"))
+    globals()["CUR_THEME"] = name if name in THEMES else "light"
 
 
 def detect_system_theme():
-    """读 Windows 个性化设置: AppsUseLightTheme=0 即系统深色。读不到时默认米色。"""
+    """读 Windows 个性化设置: AppsUseLightTheme=0 即系统深色。"""
     try:
         import winreg
         k = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
@@ -338,7 +378,79 @@ def detect_system_theme():
         return "light"
 
 
-apply_theme("light")  # import 时的安全默认值; main() 会按系统重新选择
+# ---------- 用户偏好 (安装版写 HKCU, 绿色版写 exe 旁边的 json) ----------
+_PREFS_FILE = "apksee.settings.json"
+ASSOC_APK_ONLY = "apk_only"
+ASSOC_WITH_NUM = "apk_num"
+
+
+def _is_portable():
+    """绿色版: exe 旁边有 portable.txt 标记。"""
+    try:
+        root = os.path.dirname(os.path.abspath(sys.executable))
+        return os.path.isfile(os.path.join(root, PORTABLE_MARK))
+    except Exception:
+        return False
+
+
+def _prefs_path():
+    return os.path.join(os.path.dirname(os.path.abspath(sys.executable)), _PREFS_FILE)
+
+
+def _pref_get(name, default=None):
+    try:
+        if _is_portable():
+            with io.open(_prefs_path(), "r", encoding="utf-8") as f:
+                return json.load(f).get(name, default)
+        return _reg_get(_SETTINGS, name, default)
+    except Exception:
+        return default
+
+
+def _pref_set(name, value):
+    try:
+        if _is_portable():
+            p = _prefs_path()
+            data = {}
+            if os.path.isfile(p):
+                with io.open(p, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+            data[name] = value
+            tmp = p + ".tmp"
+            with io.open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.replace(tmp, p)
+        else:
+            _reg_set(_SETTINGS, name, str(value))
+    except Exception:
+        pass
+
+
+def _initial_theme():
+    follow = str(_pref_get("FollowSystem", "1")) != "0"
+    if follow:
+        return detect_system_theme()
+    t = str(_pref_get("Theme", "light"))
+    return t if t in THEMES else "light"
+
+
+def _theme_thumb(name):
+    """设置窗口里的配色预览缩略图(由 gen_theme_previews.py 生成)。"""
+    p = os.path.join(_BASE_DIR, "assets", "themes", name + ".png")
+    if not os.path.isfile(p):
+        return None
+    try:
+        img = tk.PhotoImage(file=p)
+        return img.subsample(4)          # 640x336 -> 160x84, 设置窗口里放得下
+    except Exception:
+        try:
+            img = ImageTk.PhotoImage(Image.open(p))
+            return img.subsample(4, 4)
+        except Exception:
+            return None
+
+
+apply_theme("light")  # import 时的安全默认值; main() 会按用户设置重新选择
 
 FONT = "Microsoft YaHei UI"
 MONO = "Consolas"
@@ -350,7 +462,7 @@ FILETYPES = [
 ]
 
 try:
-    from PIL import Image, ImageTk
+    from PIL import Image, ImageTk, ImageChops
     HAVE_PIL = True
 except Exception:
     HAVE_PIL = False
@@ -519,7 +631,7 @@ def make_chip(parent, text, fill=None, fg=None, border=None):
 # ---------- 主窗口 ----------
 class ApkViewer(tk.Tk):
     def __init__(self, path=None, theme=None):
-        apply_theme(theme or detect_system_theme())
+        apply_theme(theme or _initial_theme())
         super().__init__()
         self.withdraw()                 # 先别显示, 等算好居中位置再 deiconify, 否则会先在左上角闪一下
         self.title(APP_TITLE)
@@ -562,10 +674,10 @@ class ApkViewer(tk.Tk):
         """默认窗口 670x650 (含标题栏); 最小宽度按按钮行收紧。"""
         self.update_idletasks()
         need = 0
-        for b in (self.btn_open, self.btn_copy, self.btn_report, self.btn_icon,
-                  self.btn_fixext, self.btn_rename, self.btn_custom):
+        for b in (self.btn_open, self.btn_copy, self.btn_icon, self.btn_fixext,
+                  self.btn_rename, self.btn_custom, self.btn_settings, self.btn_report):
             need += b.winfo_reqwidth()
-        need += 8 * 6 + 14 * 2 + 30   # 按钮间隙 + 左右 padx + 余量
+        need += 8 * 7 + 14 * 2 + 30   # 按钮间隙 + 左右 padx + 余量
         self.minsize(need, 430)
         _center(self, max(670, need), 650)
 
@@ -672,23 +784,24 @@ class ApkViewer(tk.Tk):
                      arrowcolor=MUTED, bordercolor=STROKE, lightcolor=CARD_H, darkcolor=CARD_H)
         st.map("DarkS.Horizontal.TScrollbar", background=[("active", STROKE)])
 
-        # 顶栏: 打开 + 操作按钮一行
-        top = tk.Frame(self, bg=BG)
+        # 顶栏: 打开 + 操作按钮一行; 设置固定在最右侧。
+        # 导出报告移到「签名 / 校验」tab 之后, 不再占这里的位置。
+        top = tk.Frame(self, bg=BG2)
         top.pack(fill="x", padx=14, pady=(10, 6))
-        self.btn_open = RButton(top, "打开 APK", command=self.on_open, kind="primary")
-        self.btn_open.pack(side="left")
-        self.btn_copy = RButton(top, "复制全部", command=self.on_copy, kind="ghost")
-        self.btn_copy.pack(side="left", padx=(8, 0))
-        self.btn_report = RButton(top, "导出报告", command=self.on_export_report, kind="ghost")
-        self.btn_report.pack(side="left", padx=(8, 0))
-        self.btn_icon = RButton(top, "导出图标", command=self.on_export_icon, kind="ghost")
-        self.btn_icon.pack(side="left", padx=(8, 0))
-        self.btn_fixext = RButton(top, "改回 .apk", command=self.on_fix_extension, kind="ghost")
-        self.btn_fixext.pack(side="left", padx=(8, 0))
+        self.btn_settings = RButton(top, "设置", command=self._open_settings, kind="ghost")
+        self.btn_settings.pack(side="right")
+        self.btn_custom = RButton(top, "自定义命名", command=self.on_rename_custom, kind="ghost")
+        self.btn_custom.pack(side="left")
         self.btn_rename = RButton(top, "按应用名命名", command=self.on_rename_app, kind="ghost")
         self.btn_rename.pack(side="left", padx=(8, 0))
-        self.btn_custom = RButton(top, "自定义命名", command=self.on_rename_custom, kind="ghost")
-        self.btn_custom.pack(side="left", padx=(8, 0))
+        self.btn_fixext = RButton(top, "改回 .apk", command=self.on_fix_extension, kind="ghost")
+        self.btn_fixext.pack(side="left", padx=(8, 0))
+        self.btn_icon = RButton(top, "导出图标", command=self.on_export_icon, kind="ghost")
+        self.btn_icon.pack(side="left", padx=(8, 0))
+        self.btn_copy = RButton(top, "复制全部", command=self.on_copy, kind="ghost")
+        self.btn_copy.pack(side="left", padx=(8, 0))
+        self.btn_open = RButton(top, "打开 APK", command=self.on_open, kind="primary")
+        self.btn_open.pack(side="left", padx=(8, 0))
 
         # 英雄卡: logo(左) + 名称/默认名称/包名(右); 下方整行放路径, 再下是徽章
         # 高度自适应内容, 不留多余空白
@@ -726,20 +839,22 @@ class ApkViewer(tk.Tk):
             lbl.bind("<Double-Button-1>",
                      lambda e, g=getter, lab=lbl: self._copy_text(g(), lab))
 
-        # 分段标签页
-        tabbar = tk.Frame(self, bg=BG)
+        # 分段标签页: 激活项为蓝底白字; 导出报告紧跟在「签名 / 校验」之后。
+        tabbar = tk.Frame(self, bg=BG2)
         tabbar.pack(fill="x", padx=14, pady=(0, 6))
         self._tabs = []
         for i, name in enumerate(("基本信息", "查壳 / 清单", "权限列表", "签名 / 校验")):
-            b = tk.Label(tabbar, text=name, bg=BG, fg=TEXT2 if i else ACCENT,
+            b = tk.Label(tabbar, text=name, bg=ACCENT if i == 0 else CARD_H,
+                         fg="#ffffff" if i == 0 else TEXT2,
                          font=(FONT, 10, "bold"), padx=14, pady=6, cursor="hand2")
-            bar = tk.Frame(tabbar, bg=ACCENT if i == 0 else BG, height=2)
-            b.pack(side="left")
-            bar.pack(side="left", fill="y", pady=(5, 5), padx=(0, 8))
+            b.pack(side="left", padx=(0, 4))
             b.bind("<Button-1>", lambda e, idx=i: self._select_tab(idx))
-            b.bind("<Enter>", lambda e, idx=i: self._tabs[idx][0].config(fg=TEXT if idx != self._cur else ACCENT))
-            b.bind("<Leave>", lambda e, idx=i: self._tabs[idx][0].config(fg=ACCENT if idx == self._cur else TEXT2))
-            self._tabs.append((b, bar))
+            b.bind("<Enter>", lambda e, idx=i: self._tab_hover(idx, True))
+            b.bind("<Leave>", lambda e, idx=i: self._tab_hover(idx, False))
+            self._tabs.append(b)
+        self.btn_report = RButton(tabbar, "导出报告", command=self.on_export_report,
+                                  kind="ghost")
+        self.btn_report.pack(side="left", padx=(10, 0))
         self._cur = 0
 
         # 内容卡片: 占据剩余全部高度
@@ -857,15 +972,150 @@ class ApkViewer(tk.Tk):
                     cv.yview_scroll(-1 * int(e.delta / 120), "units")
                 return
 
-    def _select_tab(self, idx):
+    def _apply_theme_now(self, name):
+        """立即换肤: 重建整套控件, 再重新加载当前 APK。"""
+        apply_theme(name)
+        for w in list(self.winfo_children()):
+            w.destroy()
+        self.configure(bg=BG)
+        self._photo = None
+        self._icon_last = None
+        self._build_ui()
+        self._fit_width()
+        if self.current_path:
+            self.load(self.current_path)
+        self.update_idletasks()
+
+    def _open_settings(self):
+        """设置: 主题配色 / 是否跟随系统 / 关联格式。"""
+        dlg = tk.Toplevel(self)
+        dlg.withdraw()
+        dlg.title("设置 - " + APP_TITLE)
+        dlg.configure(bg=BG)
+        dlg.transient(self)
+        dlg.resizable(False, True)
+        cur = globals().get("CUR_THEME", "light")
+        theme_idx = THEME_ORDER.index(cur) if cur in THEME_ORDER else 0
+        theme_var = tk.IntVar(value=theme_idx)
+        follow_var = tk.IntVar(value=1 if str(_pref_get("FollowSystem", "1")) != "0" else 0)
+        assoc_var = tk.StringVar(value=str(_pref_get("AssocMode", ASSOC_WITH_NUM)))
+        thumbs = []
+
+        dlg.geometry("520x760")
+        head = tk.Label(dlg, text="设置", bg=BG, fg=TEXT, font=(FONT, 15, "bold"))
+        head.pack(anchor="w", padx=18, pady=(14, 8))
+
+        # ---- 1. 主题配色 ----
+        sec1 = tk.LabelFrame(dlg, text=" 1. 主题颜色 ", bg=BG, fg=TEXT,
+                             font=(FONT, 10, "bold"), bd=1,
+                             highlightbackground=STROKE)
+        sec1.pack(fill="x", padx=18, pady=(0, 8))
+        hint = tk.Label(sec1, text="选择一套配色，左侧预览可直观看到效果", bg=BG,
+                        fg=MUTED, font=(FONT, 9))
+        hint.pack(anchor="w", padx=10, pady=(4, 2))
+        box = tk.Frame(sec1, bg=BG)
+        box.pack(fill="x", padx=10, pady=(0, 8))
+        cv = tk.Canvas(box, bg=BG, highlightthickness=0, width=496, height=230)
+        sb = ttk.Scrollbar(box, orient="vertical", command=cv.yview,
+                           style="DarkS.Vertical.TScrollbar")
+        cv.configure(yscrollcommand=sb.set)
+        cv.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        cards = tk.Frame(cv, bg=BG)
+        cv.create_window((0, 0), window=cards, anchor="nw")
+        for i, name in enumerate(THEME_ORDER):
+            t = THEMES[name]
+            row = tk.Frame(cards, bg=CARD, bd=0, highlightthickness=1,
+                           highlightbackground=STROKE)
+            row.pack(fill="x", padx=4, pady=4)
+            tk.Radiobutton(row, variable=theme_var, value=i, bg=CARD, fg=TEXT,
+                           selectcolor=ACCENT, activebackground=CARD_H,
+                           font=(FONT, 9)).pack(side="left", padx=(10, 6))
+            img = _theme_thumb(name)
+            if img is not None:
+                thumbs.append(img)
+                tk.Label(row, image=img, bg=CARD).pack(side="left", pady=6)
+            else:
+                tk.Frame(row, width=160, height=84, bg=t["BG"]).pack(side="left", pady=6)
+            info = tk.Frame(row, bg=CARD)
+            info.pack(side="left", padx=10, pady=6)
+            tk.Label(info, text=t["LABEL"], bg=CARD, fg=TEXT,
+                     font=(FONT, 10, "bold"), anchor="w").pack(anchor="w")
+            tk.Label(info, text="主色 %s" % t["ACCENT"], bg=CARD, fg=MUTED,
+                     font=(MONO, 8), anchor="w").pack(anchor="w", pady=(4, 0))
+            tk.Label(info, text="背景 %s" % t["BG"], bg=CARD, fg=MUTED,
+                     font=(MONO, 8), anchor="w").pack(anchor="w", pady=(2, 0))
+        cards.update_idletasks()
+        cv.configure(scrollregion=cv.bbox("all"))
+        dlg._thumbs = thumbs          # 必须留引用, 否则 PhotoImage 被 GC 后预览变空白
+
+        # ---- 2. 跟随系统 ----
+        sec2 = tk.LabelFrame(dlg, text=" 2. 深浅色自动切换 ", bg=BG, fg=TEXT,
+                             font=(FONT, 10, "bold"), bd=1,
+                             highlightbackground=STROKE)
+        sec2.pack(fill="x", padx=18, pady=(0, 8))
+        tk.Checkbutton(sec2, text="跟随 Windows 系统自动切换深色 / 浅色",
+                       variable=follow_var, bg=BG, fg=TEXT, selectcolor=FIELD,
+                       activebackground=BG, activeforeground=TEXT,
+                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=8)
+        tk.Label(sec2, text="开启后忽略上面的主题选择；关闭时使用上面选中的配色。",
+                 bg=BG, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", padx=10)
+
+        # ---- 3. 关联格式 ----
+        sec3 = tk.LabelFrame(dlg, text=" 3. 关联格式 ", bg=BG, fg=TEXT,
+                             font=(FONT, 10, "bold"), bd=1,
+                             highlightbackground=STROKE)
+        sec3.pack(fill="x", padx=18, pady=(0, 8))
+        tk.Radiobutton(sec3, text="只关联 .apk（最保守）", variable=assoc_var,
+                       value=ASSOC_APK_ONLY, bg=BG, fg=TEXT, selectcolor=FIELD,
+                       activebackground=BG, activeforeground=TEXT,
+                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(8, 0))
+        tk.Radiobutton(sec3, text="关联 .apk 和 .1（支持被重命名的 APK）",
+                       variable=assoc_var, value=ASSOC_WITH_NUM, bg=BG, fg=TEXT,
+                       selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
+                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(4, 0))
+        note = ("说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n"
+                "只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n"
+                "关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\n"
+                "model.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。")
+        tk.Label(sec3, text=note, bg=BG, fg=MUTED, font=(FONT, 8),
+                 justify="left", anchor="w").pack(fill="x", padx=10, pady=(6, 10))
+
+        def apply_all():
+            idx = int(theme_var.get())
+            name = THEME_ORDER[idx] if 0 <= idx < len(THEME_ORDER) else "light"
+            _pref_set("Theme", name)
+            _pref_set("FollowSystem", "1" if follow_var.get() else "0")
+            _pref_set("AssocMode", assoc_var.get())
+            chosen = detect_system_theme() if follow_var.get() else name
+            self._apply_theme_now(chosen)
+            try:
+                _apply_assoc_setting(assoc_var.get())
+            except Exception as e:
+                messagebox.showwarning("关联设置", "偏好已保存，但写入文件关联失败：\n%s" % e,
+                                       parent=dlg)
+            dlg.destroy()
+
+        btns = tk.Frame(dlg, bg=BG)
+        btns.pack(fill="x", padx=18, pady=(2, 14))
+        RButton(btns, "取消", command=dlg.destroy, kind="ghost").pack(side="right")
+        RButton(btns, "应用", command=apply_all, kind="primary").pack(side="right", padx=(0, 8))
+        dlg.update_idletasks()
+        dlg.deiconify()
+
+    def _tab_hover(self, idx, entering):
+        b = self._tabs[idx]
         if idx == self._cur:
-            return
+            b.config(bg=ACCENT_D if entering else ACCENT, fg="#ffffff")
+        else:
+            b.config(bg=CARD_H if not entering else FIELD, fg=TEXT if entering else TEXT2)
+
+    def _select_tab(self, idx):
         self._cur = idx
         pages = (self.page_info, self.page_pack, self.page_perm, self.page_sig)
-        for i, (b, bar) in enumerate(self._tabs):
+        for i, b in enumerate(self._tabs):
             active = (i == idx)
-            b.config(fg=ACCENT if active else TEXT2)
-            bar.config(bg=ACCENT if active else BG)
+            b.config(bg=ACCENT if active else CARD_H, fg="#ffffff" if active else TEXT2)
         for p in pages:
             p.pack_forget()
         pages[idx].pack(fill="both", expand=True)
@@ -1372,8 +1622,7 @@ class ApkViewer(tk.Tk):
             return          # 图标字节没变 -> 不重画 (避免补全时的图标闪烁)
         self._icon_last = _b
         self.icon_canvas.delete("all")
-        self.icon_canvas.create_polygon(_rpts(2, 2, 70, 70, 16), fill=FIELD,
-                                        outline=STROKE, smooth=True)
+        # 不画底色底板: 透明区域直接露出主题卡片色, 避免出现一圈黑底。
         b = i.icon_bytes
         if not b:
             self.icon_canvas.create_text(36, 36, text="APK", fill=MUTED, font=(FONT, 11, "bold"))
@@ -1388,7 +1637,13 @@ class ApkViewer(tk.Tk):
                 mask = Image.new("L", (w, h), 0)
                 from PIL import ImageDraw
                 ImageDraw.Draw(mask).rounded_rectangle([0, 0, w-1, h-1], radius=r, fill=255)
-                pil.putalpha(mask)
+                # 关键: 与原透明通道相乘, 不能 putalpha(mask) 覆盖,
+                # 否则原本透明区域会变成不透明黑色 —— 就是图标下面那圈黑底。
+                if pil.mode == "RGBA":
+                    alpha = pil.getchannel("A")
+                    pil.putalpha(ImageChops.multiply(alpha, mask))
+                else:
+                    pil.putalpha(mask)
                 img = ImageTk.PhotoImage(pil)
             except Exception:
                 img = None
@@ -1899,16 +2154,6 @@ def _is_setup_package():
         return False
     return os.path.normcase(_bundle_dir()) != os.path.normcase(
         os.path.dirname(os.path.abspath(sys.executable)))
-
-
-def _is_portable():
-    """绿色版: exe 旁边有 portable.txt 标记。
-
-    绿色版解压即用, 不写注册表、不建快捷方式、不弹安装界面, 也不和已安装版
-    共用单实例索引(否则右键打开会跳到另一个版本去)。
-    """
-    root = os.path.dirname(os.path.abspath(sys.executable))
-    return os.path.isfile(os.path.join(root, PORTABLE_MARK))
 
 
 def _bundle_is_onedir():
@@ -2498,19 +2743,43 @@ def _elevate_install(dst):
         return False
 
 
-def _write_assoc(dst, portable=False):
-    """登记 .apk 与 .0-.9 关联 + 右键菜单, 全部写 HKCU。
+def _restore_numeric_assoc(backup_key):
+    """把 .0~.9 从智能分发器还原回接管前的默认程序。"""
+    classes = r"Software\Classes"
+    for ext in _EXTS_NUM:
+        sub = r"%s\%s" % (classes, ext)
+        cur = _reg_get(sub)
+        has_our_open = any(_reg_get(sub + r"\OpenWithProgids", pid) is not None
+                           for pid in (PROGID, PROGID_DISPATCH))
+        if cur not in (PROGID, PROGID_DISPATCH) and not has_our_open:
+            continue
+        bak = _reg_get(backup_key, ext.lstrip("."))
+        if bak:
+            _reg_set(sub, "", bak)
+        else:
+            _reg_del_value(sub, "")
+        for pid in (PROGID, PROGID_DISPATCH):
+            _reg_del_value(sub + r"\OpenWithProgids", pid)
+        if (_reg_get(sub + r"\DefaultIcon") or "").lower().find("apk-info-viewer") >= 0:
+            _reg_del_tree(sub + r"\DefaultIcon")
+    _reg_del_tree(r"%s\%s" % (classes, PROGID_DISPATCH))
 
-    .apk 直接指向主程序; .0-.9 指向智能分发器 ProgID, 避免 .prt.1 被抢走。
+
+def _write_assoc(dst, portable=False, mode=None):
+    """登记文件关联 + 右键菜单, 全部写 HKCU。
+
+    mode=ASSOC_APK_ONLY 只接管 .apk; mode=ASSOC_WITH_NUM 另外把 .0~.9
+    指向智能分发器 ProgID, 避免 .prt.1 被抢走。
     portable=True 时只写文件关联, 不写卸载项/InstallPath/AUMID。
     """
+    mode = mode or str(_pref_get("AssocMode", ASSOC_WITH_NUM))
     app_exe = os.path.join(dst, APP_EXE_NAME)
     uninst = os.path.join(dst, UNINST_NAME)
     icon = '"%s",0' % app_exe
     open_cmd = '"%s" "%%1"' % app_exe
     classes = r"Software\Classes"
     backup_key = _PORTABLE_BACKUPKEY if portable else _BACKUPKEY
-    for pid in (PROGID, PROGID_DISPATCH):
+    for pid in ((PROGID, PROGID_DISPATCH) if mode == ASSOC_WITH_NUM else (PROGID,)):
         _reg_set(r"%s\%s" % (classes, pid), "", APP_NAME)
         _reg_set(r"%s\%s\DefaultIcon" % (classes, pid), "", icon)
     _reg_set(r"%s\%s\shell\open" % (classes, PROGID), "", _MENU_NAME)
@@ -2520,16 +2789,19 @@ def _write_assoc(dst, portable=False):
     _reg_set(r"%s\%s\shell\RenameApp" % (classes, PROGID), "", _MENU_RENAME)
     _reg_set(r"%s\%s\shell\RenameApp\command" % (classes, PROGID), "",
              '"%s" --rename "%%1"' % app_exe)
-    # 分发器也有右键菜单, 但只对"真 APK"生效; 其它文件会被转发给原程序。
-    _reg_set(r"%s\%s\shell\open" % (classes, PROGID_DISPATCH), "", _MENU_NAME)
-    _reg_set(r"%s\%s\shell\open\command" % (classes, PROGID_DISPATCH), "",
-             '"%s" %s "%%1"' % (app_exe, _DISPATCH))
-    _reg_set(r"%s\%s\shell\RenameApp" % (classes, PROGID_DISPATCH), "", _MENU_RENAME)
-    _reg_set(r"%s\%s\shell\RenameApp\command" % (classes, PROGID_DISPATCH), "",
-             '"%s" %s "%%1"' % (app_exe, _DISPATCH_RENAME))
+    if mode == ASSOC_WITH_NUM:
+        # 分发器也有右键菜单, 但只对"真 APK"生效; 其它文件会被转发给原程序。
+        _reg_set(r"%s\%s\shell\open" % (classes, PROGID_DISPATCH), "", _MENU_NAME)
+        _reg_set(r"%s\%s\shell\open\command" % (classes, PROGID_DISPATCH), "",
+                 '"%s" %s "%%1"' % (app_exe, _DISPATCH))
+        _reg_set(r"%s\%s\shell\RenameApp" % (classes, PROGID_DISPATCH), "", _MENU_RENAME)
+        _reg_set(r"%s\%s\shell\RenameApp\command" % (classes, PROGID_DISPATCH), "",
+                 '"%s" %s "%%1"' % (app_exe, _DISPATCH_RENAME))
+    else:
+        _restore_numeric_assoc(backup_key)
     _reg_del_tree(r"%s\%s\shell\ViewInfo" % (classes, PROGID))     # 旧版留下的重复动词
     _reg_del_tree(r"%s\.apk\shell\ApkSee" % classes)
-    for ext in _EXTS:
+    for ext in (_EXTS if mode == ASSOC_WITH_NUM else _EXTS_APK):
         sub = r"%s\%s" % (classes, ext)
         pid = PROGID if ext in _EXTS_APK else PROGID_DISPATCH
         cur = _reg_get(sub)
@@ -2575,6 +2847,20 @@ def _write_assoc(dst, portable=False):
         _reg_set_dword(_UNINST_KEY, "EstimatedSize", max(1, total // 1024))
     except OSError:
         pass
+
+
+def _apply_assoc_setting(mode):
+    """设置窗口改关联格式后立即生效; 偏好本身由调用方已经写好。"""
+    dst = _install_dir()
+    portable = False
+    if not dst and _is_portable():
+        dst = os.path.dirname(os.path.abspath(sys.executable))
+        portable = True
+    if not dst:
+        return False
+    _write_assoc(dst, portable=portable, mode=mode)
+    _refresh_shell()
+    return True
 
 
 def _preinstall_uninstall_old(dst):
