@@ -1,0 +1,3209 @@
+# -*- coding: utf-8 -*-
+"""APK INFO VIEWER - Windows 桌面 APK 信息查看器。
+
+只读元数据, 不安装不运行 APK。支持 .apk 与被重命名的衍生格式
+（app.apk.1 / xxx.apk(3).1 / base.apk / 任意 APK 内容文件）, 并提供:
+导出图标(统一 PNG)、一键改回 .apk 扩展名、一键重命名为应用名(优先中文)。
+
+主题: 跟随 Windows 深浅色模式 — 浅色=米色暖调, 深色=深空蓝科技调。
+"""
+import base64
+import ctypes
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+import tkinter as tk
+import tkinter.font as tkfont
+from tkinter import filedialog, messagebox, ttk
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from apkparse import ApkReader
+from apkparse.reader import ApkInfo
+from apkparse.reader import human_size
+from apkparse.worker import parse_full, _syspath_init
+
+def _res_base():
+    _b = getattr(sys, "_MEIPASS", None)
+    return _b if _b else os.path.dirname(os.path.abspath(__file__))
+_BASE_DIR = _res_base()
+
+def _idx_file():
+    return os.path.join(tempfile.gettempdir(), "apkinfoviewer_instances.json")
+def _norm(p):
+    try:
+        return os.path.normcase(os.path.abspath(p))
+    except Exception:
+        return p
+def _idx_read():
+    try:
+        with io.open(_idx_file(), "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+def _idx_write(d):
+    """原子写: 先写临时文件再 os.replace, 两个实例同时登记时不会写坏 JSON。"""
+    p = _idx_file()
+    try:
+        tmp = "%s.%d.tmp" % (p, os.getpid())
+        with io.open(tmp, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+        os.replace(tmp, p)
+        return
+    except Exception:
+        pass
+    try:
+        with io.open(p, "w", encoding="utf-8") as f:
+            json.dump(d, f)
+    except Exception:
+        pass
+APP_VER   = "2.0.0"
+APP_NAME  = "APK INFO VIEWER"
+APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
+
+
+def _title_is_ours(s):
+    """兼容旧版本标题(单实例索引/进程枚举里可能还留着无版本号的标题)。"""
+    return s == APP_TITLE or s == "APK INFO VIEWER"
+
+
+# ---------- 拖放: 把资源管理器里的 apk 拖到窗口上打开 ----------
+# Tk 本身不支持文件拖放(需要 tkdnd), 这里直接用 Win32 的 WM_DROPFILES, 纯 ctypes、
+# 零第三方依赖。回调对象必须一直被引用着, 否则被 GC 后 wndproc 会跳到野地址。
+_DROP_KEEP = []
+
+
+def enable_file_drop(root, on_files):
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+        u, sh = ctypes.windll.user32, ctypes.windll.shell32
+        # Tk 在 Windows 上给每个 toplevel 还套了一层父窗, winfo_id() 是子窗;
+        # 拖放消息发给顶层窗, 挂错句柄就永远收不到。
+        u.GetParent.argtypes = [wintypes.HWND]
+        u.GetParent.restype = wintypes.HWND
+        top = u.GetParent(wintypes.HWND(int(root.winfo_id())))
+        hwnd = int(top) if top else int(root.winfo_id())
+
+        sh.DragAcceptFiles.argtypes = [wintypes.HWND, wintypes.BOOL]
+        sh.DragQueryFileW.argtypes = [ctypes.c_void_p, wintypes.UINT, wintypes.LPWSTR, wintypes.UINT]
+        sh.DragQueryFileW.restype = wintypes.UINT
+        sh.DragFinish.argtypes = [ctypes.c_void_p]
+        u.CallWindowProcW.argtypes = [ctypes.c_void_p, wintypes.HWND, wintypes.UINT,
+                                      wintypes.WPARAM, wintypes.LPARAM]
+        u.CallWindowProcW.restype = ctypes.c_ssize_t
+
+        WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT,
+                                     wintypes.WPARAM, wintypes.LPARAM)
+        WM_DROPFILES, GWLP_WNDPROC = 0x0233, -4
+        st = {"old": 0, "proc": None}
+
+        def hook(h, msg, wp, lp):
+            if msg == WM_DROPFILES:
+                hd = ctypes.c_void_p(wp)
+                try:
+                    n = sh.DragQueryFileW(hd, 0xFFFFFFFF, None, 0)
+                    files = []
+                    if n:
+                        buf = ctypes.create_unicode_buffer(32768)
+                        for i in range(min(int(n), 32)):
+                            sh.DragQueryFileW(hd, i, buf, len(buf))
+                            if buf.value:
+                                files.append(buf.value)
+                    sh.DragFinish(hd)
+                    if files:
+                        # 回调就在 UI 线程的 wndproc 里, 直接交给 load(), 不再绕 after
+                        on_files(files)
+                except Exception as e:
+                    _diag("drop.err %s: %s" % (type(e).__name__, e))
+                    try:
+                        sh.DragFinish(hd)
+                    except Exception:
+                        pass
+                return 0
+            return u.CallWindowProcW(ctypes.c_void_p(st["old"]), h, msg, wp, lp)
+
+        proc = WNDPROC(hook)
+        st["proc"] = proc
+        if hasattr(u, "SetWindowLongPtrW"):
+            u.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+            u.SetWindowLongPtrW.restype = ctypes.c_void_p
+            old = u.SetWindowLongPtrW(wintypes.HWND(hwnd), GWLP_WNDPROC,
+                                      ctypes.cast(proc, ctypes.c_void_p))
+        else:
+            u.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+            u.SetWindowLongW.restype = ctypes.c_long
+            old = u.SetWindowLongW(wintypes.HWND(hwnd), GWLP_WNDPROC,
+                                   ctypes.cast(proc, ctypes.c_long).value)
+        st["old"] = int(old or 0)
+        sh.DragAcceptFiles(wintypes.HWND(hwnd), True)
+        _DROP_KEEP.append(st)
+        _diag("drop_hook.ok hwnd=%s old=%s" % (hwnd, st["old"]))
+        return st
+    except Exception as e:
+        _diag("drop_hook_failed %s: %s" % (type(e).__name__, e))
+        return None
+
+
+def _win_alive(hwnd):
+    try:
+        import ctypes, ctypes.wintypes as wt
+        return bool(ctypes.windll.user32.IsWindow(wt.HWND(hwnd)))
+    except Exception:
+        return False
+
+
+def _is_our_window(hwnd, pid=0):
+    """hwnd 是否真的是本程序的窗口。索引文件是跨会话残留的, hwnd 会被系统重用,
+    只判 IsWindow 会把"已经死掉但句柄被别的窗口复用"的条目当成还活着,
+    于是新进程委派给一个陌生窗口后直接退出 -> 双击毫无反应。"""
+    try:
+        import ctypes, ctypes.wintypes as wt
+        u = ctypes.windll.user32
+        h = wt.HWND(int(hwnd))
+        if not hwnd or not u.IsWindow(h):
+            return False
+        n = u.GetWindowTextLengthW(h)
+        if n <= 0:
+            return False
+        b = ctypes.create_unicode_buffer(n + 1)
+        u.GetWindowTextW(h, b, n + 1)
+        if not _title_is_ours(b.value):          # 标题必须是本程序的
+            return False
+        if pid:
+            q = wt.DWORD(0)
+            u.GetWindowThreadProcessId(h, ctypes.byref(q))
+            _diag("is_our_window hwnd=%s owner_pid=%s want=%s" % (hwnd, q.value, pid))
+            if int(q.value) != int(pid):
+                return False
+        return True
+    except Exception:
+        return False
+def _diag(msg):
+    try:
+        p = os.path.join(tempfile.gettempdir(), "apksee_diag.log")
+        try:
+            if os.path.getsize(p) > 256 * 1024:      # 日志不无限增长
+                os.remove(p)
+        except OSError:
+            pass
+        with io.open(p, "a", encoding="utf-8") as f:
+            f.write("%.3f pid=%s %s\n" % (time.time(), os.getpid(), msg))
+    except Exception:
+        pass
+
+
+def _activate_hwnd(hwnd):
+    """把已有窗口切到前台: 只提升 z 序并抢焦点, 绝不置顶。
+
+    旧实现用 HWND_TOPMOST 提 z 序 (本意是"提到最前"), 结果窗口被永久钉成
+    WS_EX_TOPMOST —— 切到别的程序、甚至全屏播放器上都盖在上面, 直到关掉本程序。
+    这里改用 HWND_TOP, 并在结束时把任何残留的置顶位摘掉(自愈旧版本留下的状态)。
+    """
+    import traceback
+    try:
+        import ctypes, ctypes.wintypes as wt
+        u = ctypes.windll.user32
+        u.IsWindow.restype = ctypes.c_bool
+        u.IsWindow.argtypes = [wt.HWND]
+        u.IsIconic.restype = ctypes.c_bool
+        u.IsIconic.argtypes = [wt.HWND]
+        u.GetWindowTextLengthW.restype = ctypes.c_int
+        u.GetWindowTextLengthW.argtypes = [wt.HWND]
+        u.GetForegroundWindow.restype = wt.HWND
+        u.SetForegroundWindow.restype = ctypes.c_bool
+        u.SetForegroundWindow.argtypes = [wt.HWND]
+        u.SetActiveWindow.restype = wt.HWND
+        u.SetActiveWindow.argtypes = [wt.HWND]
+        u.GetWindowThreadProcessId.restype = ctypes.c_uint
+        u.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
+        u.ShowWindow.restype = ctypes.c_bool
+        u.ShowWindow.argtypes = [wt.HWND, ctypes.c_int]
+        u.SetWindowPos.restype = ctypes.c_bool
+        u.SetWindowPos.argtypes = [wt.HWND, wt.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        u.GetWindowLongW.restype = ctypes.c_long
+        u.GetWindowLongW.argtypes = [wt.HWND, ctypes.c_int]
+        u.BringWindowToTop.restype = ctypes.c_bool
+        u.BringWindowToTop.argtypes = [wt.HWND]
+        HWND_TOP, HWND_TOPMOST, HWND_NOTOPMOST = wt.HWND(0), wt.HWND(-1), wt.HWND(-2)
+        # SWP_NOMOVE|SWP_NOSIZE; 不带 SWP_NOZORDER, z 序调整才生效
+        NOMOVE_SIZE = 0x0002 | 0x0001
+        NOMOVE_SIZE_NOACT = NOMOVE_SIZE | 0x0010
+        GWL_EXSTYLE, WS_EX_TOPMOST = -20, 0x00000008
+        h = wt.HWND(int(hwnd))
+        _diag("activate.enter hwnd=%d IsWindow=%s title_len=%d iconic=%s" % (
+            int(hwnd), u.IsWindow(h), u.GetWindowTextLengthW(h), u.IsIconic(h)))
+        if not u.IsWindow(h):
+            return
+        u.ShowWindow(h, 9 if u.IsIconic(h) else 5)          # SW_RESTORE / SW_SHOW
+        swp = u.SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, NOMOVE_SIZE)
+        cur = ctypes.windll.kernel32.GetCurrentThreadId()
+        fg = u.GetWindowThreadProcessId(u.GetForegroundWindow(), None)
+        attached = False
+        if fg and fg != cur:
+            attached = bool(u.AttachThreadInput(cur, fg, True))
+        sfg = bool(u.SetForegroundWindow(h))
+        if not sfg or int(u.GetForegroundWindow() or 0) != int(hwnd):
+            # 前台锁拒绝了: 只做一次"闪到最前" —— 临时置顶, 立刻撤销,
+            # 不留下永久置顶(旧代码缺的就是这句撤销)。
+            u.SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, NOMOVE_SIZE_NOACT)
+            u.SetForegroundWindow(h)
+            u.SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, NOMOVE_SIZE_NOACT)
+            sfg = int(u.GetForegroundWindow() or 0) == int(hwnd)
+        u.BringWindowToTop(h)
+        sa = int(u.SetActiveWindow(h) or 0)
+        if attached:
+            u.AttachThreadInput(cur, fg, False)
+        cleared = False
+        if u.GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOPMOST:     # 自愈残留置顶
+            u.SetWindowPos(h, HWND_NOTOPMOST, 0, 0, 0, 0, NOMOVE_SIZE_NOACT)
+            cleared = True
+        nowfg = int(u.GetForegroundWindow() or 0)
+        _diag("activate.done SetWindowPos=%s SetFG=%s ActWin=%s topmost_cleared=%s now_fg=%d target=%d match=%s" % (
+            swp, sfg, sa, cleared, nowfg, int(hwnd), nowfg == int(hwnd)))
+    except Exception:
+        _diag("activate.EXCEPTION: " + traceback.format_exc().replace(chr(10), " | "))
+
+
+def try_activate_existing(path):
+    """若该文件路径已有打开的窗口, 激活它并返回 True (调用方应退出)。"""
+    norm = _norm(path)
+    d = _idx_read()
+    ent = d.get(norm)
+    if ent:
+        hw = int(ent.get("hwnd", 0) or 0)
+        pid = int(ent.get("pid", 0) or 0)
+        # 必须同时满足: 句柄存在 + 标题是本程序 + 归属进程还是当初登记的那个
+        ok = bool(hw) and _is_our_window(hw, pid)
+        _diag("try_activate path=%s hwnd=%s pid=%s usable=%s" % (path, hw, pid, ok))
+        if ok:
+            try:
+                ent["hwnd"] = hw
+                ent["req"] = time.time()
+                d[norm] = ent
+                _idx_write(d)
+            except Exception:
+                pass
+            _activate_hwnd(hw)
+            return True
+        d.pop(norm, None)          # 过期条目: 清掉, 让本次正常开新窗口
+        _idx_write(d)
+    return False
+from apkparse.perms import describe as describe_perm
+
+# ---------- 主题 (浅色=米色暖调 / 深色=科技蓝调, 跟随系统) ----------
+THEMES = {
+    "light": {
+        "BG": "#f2ece1", "BG2": "#efe8db", "CARD": "#fbf7ef", "CARD_H": "#f3ecdd",
+        "FIELD": "#efe7d8", "STROKE": "#ddd0b8", "ACCENT": "#c4712b", "ACCENT_D": "#a95d1e",
+        "ACCENT2": "#9a7b4f", "TEXT": "#33291e", "TEXT2": "#6f6353", "MUTED": "#a3947f",
+        "OK": "#3e8f68",
+    },
+    "dark": {
+        "BG": "#0a0e17", "BG2": "#0d1220", "CARD": "#121a2b", "CARD_H": "#182238",
+        "FIELD": "#0e1524", "STROKE": "#223052", "ACCENT": "#4f8ef7", "ACCENT_D": "#3a6fd8",
+        "ACCENT2": "#8b5cf6", "TEXT": "#e9eef7", "TEXT2": "#9daabd", "MUTED": "#5d6a84",
+        "OK": "#38c793",
+    },
+}
+
+
+def apply_theme(name):
+    t = THEMES[name]
+    for k, v in t.items():
+        globals()[k] = v
+    globals()["IS_DARK"] = (name == "dark")
+
+
+def detect_system_theme():
+    """读 Windows 个性化设置: AppsUseLightTheme=0 即系统深色。读不到时默认米色。"""
+    try:
+        import winreg
+        k = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                           r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+        v, _ = winreg.QueryValueEx(k, "AppsUseLightTheme")
+        return "dark" if v == 0 else "light"
+    except Exception:
+        return "light"
+
+
+apply_theme("light")  # import 时的安全默认值; main() 会按系统重新选择
+
+FONT = "Microsoft YaHei UI"
+MONO = "Consolas"
+
+FILETYPES = [
+    ("Android 安装包 (含被重命名的 APK)", "*.apk *.apk.1 *.apk.2 *.apk.3 *.apk.4 *.apk.5 *.apk.6 *.apk.7 *.apk.8 *.apk.9 *.1 *.2 *.3 *.4 *.5 *.6 *.7 *.8 *.9 *.apks *.xapk"),
+    ("Android 安装包", "*.apk"),
+    ("所有文件", "*.*"),
+]
+
+try:
+    from PIL import Image, ImageTk
+    HAVE_PIL = True
+except Exception:
+    HAVE_PIL = False
+
+
+# ---------- 工具函数 ----------
+def _sanitize(name):
+    return re.sub(r'[\\/:*?"<>|\r\n\t]', "_", name).strip() or "app"
+
+
+def _strip_renamed_suffix(path):
+    """app.apk.1 -> app.apk ; 专注力_M0.apk(3).1 -> 专注力_M0.apk"""
+    m = re.match(r'(?i)^(.*\.apk)(?:\(\d+\))?(?:\.\d+)?$', path)
+    if m:
+        return m.group(1)
+    s = re.sub(r'\.\d+$', '', path)        # 末尾 .N
+    s = re.sub(r'\(\d+\)$', '', s)         # 浏览器重名 (N)
+    if s.lower().endswith(".apk"):
+        return s
+    return path + ".apk"
+
+
+def _unique(dst, exclude=None):
+    def busy(p):
+        return os.path.exists(p) and (exclude is None or os.path.abspath(p) != os.path.abspath(exclude))
+    if not busy(dst):
+        return dst
+    root, ext = os.path.splitext(dst)
+    n = 2
+    while busy(f"{root} ({n}){ext}"):
+        n += 1
+    return f"{root} ({n}){ext}"
+
+
+def rename_by_app_cli(path):
+    """右键菜单/命令行的一键改名: 按应用名静默重命名, 返回 (ok, 说明)。
+
+    规则和界面上的「按应用名命名」一致: `应用名_版本名.apk`, 取中文名优先,
+    重名自动加 (2)/(3)。源可以是 app.apk.1 这类衍生扩展名。
+    """
+    src = os.path.abspath(path or "")
+    if not src or not os.path.isfile(src):
+        return False, "文件不存在:\n%s" % src
+    try:
+        info = ApkReader(src).read()
+    except Exception as e:
+        return False, "解析失败: %s: %s" % (type(e).__name__, e)
+    if getattr(info, "error", ""):
+        return False, info.error
+    stem_src = os.path.splitext(os.path.basename(_strip_renamed_suffix(src)))[0]
+    app = _sanitize(info.app_name or info.package or stem_src)
+    ver = _sanitize(info.version_name or "")
+    stem = (app + "_" + ver) if ver else app
+    target = os.path.join(os.path.dirname(src), stem + ".apk")
+    if os.path.normcase(os.path.abspath(target)) == os.path.normcase(src):
+        return True, "文件名已经是目标名称，无需修改"
+    dst = _unique(target, exclude=src)
+    try:
+        os.rename(src, dst)
+    except OSError as e:
+        return False, "重命名失败: %s\n\n%s" % (e, dst)
+    return True, dst
+
+
+def _rpts(x0, y0, x1, y1, r):
+    return [x0+r, y0, x1-r, y0, x1, y0, x1, y0+r, x1, y1-r, x1, y1,
+            x1-r, y1, x0+r, y1, x0, y1, x0, y1-r, x0, y0+r, x0, y0]
+
+
+# ---------- 组件: 圆角卡片 ----------
+class RCard(tk.Canvas):
+    """圆角卡片。fill_both=True 时 window 占满卡片(内容卡片, 随窗口伸缩);
+    False 时高度自适应内容(英雄卡, 不产生多余留白)。"""
+    def __init__(self, master, radius=14, pad=12, fill=None, border=None, fill_both=False, **kw):
+        self._r = radius
+        self._fill = fill or CARD
+        self._border = border or STROKE
+        self._pad = pad
+        self._fill_both = fill_both
+        super().__init__(master, highlightthickness=0, bd=0, bg=kw.pop("canvasbg", BG), **kw)
+        self.inner = tk.Frame(self, bg=self._fill)
+        self._win = None
+        if fill_both:
+            # 填充型卡片: 低请求高度, 实际高度由 pack 分配
+            self.configure(height=100)
+        else:
+            # 自适应型卡片: 高度严格跟随内容 (Tk canvas 的请求高度不含 window item, 必须手动同步)
+            self.inner.bind("<Configure>", self._sync_height)
+        self.bind("<Configure>", self._layout)
+
+    def _sync_height(self, ev):
+        h = ev.height + 2 * self._pad
+        if abs(self.winfo_reqheight() - h) >= 1:
+            self.configure(height=h)
+
+    def _layout(self, ev):
+        w, h = ev.width, ev.height
+        # 只重画背景; 绝不能 delete("all") —— 那会把 window item 一起删掉,
+        # 导致内部 frame 脱离 canvas, 窗口一 resize 内容就全部消失
+        self.delete("bg")
+        r = min(self._r, w // 2, h // 2)
+        self.create_polygon(_rpts(1, 1, w-2, h-2, r), fill=self._fill,
+                            outline=self._border, smooth=True, width=1, tags=("bg",))
+        if self._win is None:
+            self._win = self.create_window(self._pad, self._pad, anchor="nw", window=self.inner)
+        self.coords(self._win, self._pad, self._pad)
+        self.itemconfigure(self._win, width=max(1, w - 2 * self._pad))
+        if self._fill_both:
+            self.itemconfigure(self._win, height=max(1, h - 2 * self._pad))
+
+
+# ---------- 组件: 圆角按钮 ----------
+class RButton(tk.Canvas):
+    def __init__(self, master, text, command=None, kind="primary", height=28,
+                 radius=14, padx=13, bg=None):
+        self._f = tkfont.Font(font=(FONT, 9, "bold"))
+        width = self._f.measure(text) + padx * 2
+        super().__init__(master, width=width, height=height, bg=bg or BG,
+                         highlightthickness=0, bd=0, cursor="hand2")
+        self._kind = kind
+        self._text = text
+        self._command = command
+        self._h = height
+        self._r = radius
+        self._enabled = True
+        self._hover = False
+        self.after_idle(self._redraw)
+        self.bind("<Enter>", lambda e: (setattr(self, "_hover", True), self._redraw()))
+        self.bind("<Leave>", lambda e: (setattr(self, "_hover", False), self._redraw()))
+        self.bind("<Button-1>", self._click)
+
+    def _colors(self):
+        if not self._enabled:
+            return (FIELD, STROKE, MUTED)
+        if self._kind == "primary":
+            return (ACCENT_D if self._hover else ACCENT, ACCENT_D if self._hover else ACCENT, "#ffffff")
+        return (CARD_H if self._hover else CARD, STROKE if not self._hover else ACCENT, TEXT)
+
+    def _redraw(self):
+        w, h = int(self["width"]), self._h
+        fill, outline, tcol = self._colors()
+        self.delete("all")
+        self.create_polygon(_rpts(1, 1, w-2, h-2, min(self._r, h // 2 - 1)), fill=fill,
+                            outline=outline, smooth=True)
+        self.create_text(w / 2, h / 2, text=self._text, fill=tcol, font=(FONT, 9, "bold"))
+
+    def _click(self, _e):
+        if self._enabled and self._command:
+            self._redraw()
+            self._command()
+
+    def set_state(self, enabled):
+        if enabled != self._enabled:
+            self._enabled = enabled
+            self.configure(cursor="hand2" if enabled else "arrow")
+            self._redraw()
+
+
+# ---------- 组件: 徽章 (chip) ----------
+def make_chip(parent, text, fill=None, fg=None, border=None):
+    return tk.Label(parent, text=text, bg=fill or CARD_H, fg=fg or TEXT2, bd=0,
+                    highlightthickness=1, highlightbackground=border or STROKE,
+                    font=(FONT, 9), padx=9, pady=3)
+
+
+# ---------- 主窗口 ----------
+class ApkViewer(tk.Tk):
+    def __init__(self, path=None, theme=None):
+        apply_theme(theme or detect_system_theme())
+        super().__init__()
+        self.title(APP_TITLE)
+        self.geometry("670x650")
+        self.configure(bg=BG)
+        self.info = None
+        self.current_path = None
+        self._photo = None
+        self._pending = None
+        self._busy = False
+        self._full_future = None
+        self._pool = None
+        self._toast_lbl = None
+        self._toast_after = None
+        self._build_ui()
+        self._drop_hook = None
+        self.after(120, self._enable_drop)      # 等窗口句柄真正建好再挂拖放
+        self._set_window_icon()
+        try:
+            self._pool = ProcessPoolExecutor(max_workers=1, initializer=_syspath_init, initargs=(_BASE_DIR,))
+        except Exception:
+            self._pool = None
+        if self._pool is not None:
+            try:
+                from apkparse.worker import _noop as _wp_noop
+                self._pool.submit(_wp_noop)   # 预热: 提前把子进程拉起来, 之后 load 的提交只入队不阻塞
+            except Exception:
+                pass
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self._fit_width()
+        self.after(150, self._titlebar_mode)
+        self._last_req = 0.0
+        self.after(500, self._activation_poll)
+        if path:
+            self.load(path)
+
+    def _fit_width(self):
+        """默认窗口 670x650 (含标题栏); 最小宽度按按钮行收紧。"""
+        self.update_idletasks()
+        need = 0
+        for b in (self.btn_open, self.btn_copy, self.btn_report, self.btn_icon,
+                  self.btn_fixext, self.btn_rename, self.btn_custom):
+            need += b.winfo_reqwidth()
+        need += 8 * 6 + 14 * 2 + 30   # 按钮间隙 + 左右 padx + 余量
+        self.minsize(need, 430)
+        self.geometry("%dx%d" % (max(670, need), 650))
+
+    # ---- 基础 ----
+    _AUMID = "ApkSee.ApkInfoViewer.v2"
+    def _set_window_icon(self):
+        ico = os.path.join(_BASE_DIR, "assets", "app.ico")
+        self._ico_path = ico if os.path.isfile(ico) else ""
+        if self._ico_path:
+            try: self.iconbitmap(self._ico_path)
+            except Exception: pass
+            try: self.iconbitmap(default=self._ico_path)
+            except Exception: pass
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(self._AUMID)
+        except Exception: pass
+        self._register_aumid_icon()
+        # 任务栏/标题栏图标须在窗口真正映射到顶层 HWND 后再用 WM_SETICON 强制设置;
+        # Tk 建窗初期 GetParent 拿到的句柄可能还不是任务栏跟踪的那个, 故 Map + 延时各设一次
+        self.bind("<Map>", lambda e: self._apply_taskbar_icon(), add="+")
+        self.after(120, self._apply_taskbar_icon)
+        self.after(600, self._apply_taskbar_icon)
+        self.after(1500, self._apply_taskbar_icon)
+
+    def _register_aumid_icon(self):
+        # 给 AppUserModelID 绑定图标来源, 让任务栏按"应用"显示我们的图标而非 pythonw.exe
+        # 绿色版承诺不写注册表, 这一条也跳过(代价只是任务栏图标可能回退成默认)。
+        if _is_portable() or not getattr(self, "_ico_path", ""):
+            return
+        try:
+            import winreg
+            k = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Classes\AppUserModelId" + "\\" + self._AUMID)
+            try:
+                winreg.SetValueEx(k, "ApplicationName", 0, winreg.REG_SZ, "APK INFO VIEWER")
+                winreg.SetValueEx(k, "IconUri", 0, winreg.REG_SZ, self._ico_path)
+            finally:
+                winreg.CloseKey(k)
+        except Exception:
+            pass
+
+    def _apply_taskbar_icon(self):
+        if not getattr(self, "_ico_path", ""):
+            return
+        try:
+            import ctypes, ctypes.wintypes as wt
+            u = ctypes.windll.user32
+            u.GetParent.restype = wt.HWND
+            u.GetParent.argtypes = [wt.HWND]
+            u.LoadImageW.restype = wt.HICON
+            u.LoadImageW.argtypes = [wt.HINSTANCE, wt.LPCWSTR, ctypes.c_uint,
+                                     ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+            LR_LOADFROMFILE = 0x00000010; LR_DEFAULTSIZE = 0x00000040; IMAGE_ICON = 1
+            hbig = u.LoadImageW(0, self._ico_path, IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE)
+            hsml = u.LoadImageW(0, self._ico_path, IMAGE_ICON, 16, 16, LR_LOADFROMFILE)
+            top = u.GetParent(wt.HWND(self.winfo_id())) or wt.HWND(self.winfo_id())
+            top = int(top) & 0xFFFFFFFF
+            WM_SETICON = 0x0080
+            if hbig:
+                u.SendMessageW(wt.HWND(top), WM_SETICON, 1, wt.HWND(int(hbig) & 0xFFFFFFFF))  # ICON_BIG
+            if hsml:
+                u.SendMessageW(wt.HWND(top), WM_SETICON, 0, wt.HWND(int(hsml) & 0xFFFFFFFF))  # ICON_SMALL
+            self._icon_hwnd = top
+            self._hicon_keep = (hbig, hsml)
+            # 关键: pythonw 任务栏取的是 Tk 窗口"类"的默认图标, 须用 SetClassLongPtr 覆盖类图标
+            try:
+                import struct
+                ptr = ctypes.c_ssize_t
+                u.SetClassLongPtrW.restype = ctypes.c_ulonglong
+                u.SetClassLongPtrW.argtypes = [wt.HWND, ctypes.c_int, ctypes.c_void_p]
+                GCLP_HICON = -14; GCLP_HICONSM = -34
+                if hbig:
+                    u.SetClassLongPtrW(wt.HWND(top), GCLP_HICON, int(hbig) & 0xFFFFFFFF)
+                if hsml:
+                    u.SetClassLongPtrW(wt.HWND(top), GCLP_HICONSM, int(hsml) & 0xFFFFFFFF)
+            except Exception:
+                pass
+        except Exception:
+            pass
+
+    def _titlebar_mode(self):
+        # 深色主题时让标题栏也变深; 浅色(米色)时恢复系统亮色
+        try:
+            import ctypes
+            hwnd = ctypes.windll.user32.GetParent(self.winfo_id())
+            for attr in (20, 19):
+                v = ctypes.c_int(1 if IS_DARK else 0)
+                if ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), 4) == 0:
+                    break
+        except Exception:
+            pass
+
+    # ---- UI 骨架 ----
+    def _build_ui(self):
+        st = ttk.Style(self)
+        try:
+            st.theme_use("clam")
+        except tk.TclError:
+            pass
+        st.configure("DarkS.Vertical.TScrollbar", background=CARD_H, troughcolor=FIELD,
+                     arrowcolor=MUTED, bordercolor=STROKE, lightcolor=CARD_H, darkcolor=CARD_H)
+        st.map("DarkS.Vertical.TScrollbar", background=[("active", STROKE)])
+        st.configure("DarkS.Horizontal.TScrollbar", background=CARD_H, troughcolor=FIELD,
+                     arrowcolor=MUTED, bordercolor=STROKE, lightcolor=CARD_H, darkcolor=CARD_H)
+        st.map("DarkS.Horizontal.TScrollbar", background=[("active", STROKE)])
+
+        # 顶栏: 打开 + 操作按钮一行
+        top = tk.Frame(self, bg=BG)
+        top.pack(fill="x", padx=14, pady=(10, 6))
+        self.btn_open = RButton(top, "打开 APK", command=self.on_open, kind="primary")
+        self.btn_open.pack(side="left")
+        self.btn_copy = RButton(top, "复制全部", command=self.on_copy, kind="ghost")
+        self.btn_copy.pack(side="left", padx=(8, 0))
+        self.btn_report = RButton(top, "导出报告", command=self.on_export_report, kind="ghost")
+        self.btn_report.pack(side="left", padx=(8, 0))
+        self.btn_icon = RButton(top, "导出图标", command=self.on_export_icon, kind="ghost")
+        self.btn_icon.pack(side="left", padx=(8, 0))
+        self.btn_fixext = RButton(top, "改回 .apk", command=self.on_fix_extension, kind="ghost")
+        self.btn_fixext.pack(side="left", padx=(8, 0))
+        self.btn_rename = RButton(top, "按应用名命名", command=self.on_rename_app, kind="ghost")
+        self.btn_rename.pack(side="left", padx=(8, 0))
+        self.btn_custom = RButton(top, "自定义命名", command=self.on_rename_custom, kind="ghost")
+        self.btn_custom.pack(side="left", padx=(8, 0))
+
+        # 英雄卡: logo(左) + 名称/默认名称/包名(右); 下方整行放路径, 再下是徽章
+        # 高度自适应内容, 不留多余空白
+        self.hero = RCard(self, radius=14, pad=12)
+        self.hero.pack(fill="x", padx=14, pady=(0, 8))
+        hero = self.hero.inner
+        self.icon_canvas = tk.Canvas(hero, width=72, height=72, bg=CARD,
+                                     highlightthickness=0)
+        self.icon_canvas.grid(row=0, column=0, rowspan=3, padx=(2, 14), pady=2)
+        self.title_lbl = tk.Label(hero, text="未选择文件", bg=CARD, fg=TEXT,
+                                  anchor="w", font=(FONT, 16, "bold"))
+        self.title_lbl.grid(row=0, column=1, sticky="w")
+        self.sub_lbl = tk.Label(hero, text="点击「打开 APK」或双击 .apk 文件", bg=CARD,
+                                fg=MUTED, anchor="w", font=(FONT, 9))
+        self.sub_lbl.grid(row=1, column=1, sticky="w", pady=(2, 0))
+        self.pkg_lbl = tk.Label(hero, text="", bg=CARD, fg=ACCENT, anchor="w",
+                                cursor="hand2", font=(MONO, 10))
+        self.pkg_lbl.grid(row=2, column=1, sticky="w", pady=(4, 0))
+        # 路径: logo 与名称信息下方, 整行单行显示
+        self.path_label = tk.Label(hero, text="", bg=CARD, fg=MUTED, anchor="w",
+                                   font=(MONO, 9), cursor="hand2")
+        self.path_label.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.chip_row = tk.Frame(hero, bg=CARD)
+        self.chip_row.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        # 签名异常警示单独占一行: 与徽章同行时窗口一窄就被挤成几十像素宽 (只露出半句)
+        self.badge_row = tk.Frame(hero, bg=CARD)
+        self.badge_row.grid(row=5, column=0, columnspan=2, sticky="we", pady=(6, 0))
+        self.badge_row.grid_remove()        # 没有警示时不占高度
+        hero.columnconfigure(1, weight=1)
+        # 双击复制: 应用名 / 默认名称 / 包名 / 路径
+        for lbl, getter in ((self.title_lbl, lambda: self.info.app_name if self.info else ""),
+                            (self.sub_lbl, lambda: self.info.app_name_default if self.info else ""),
+                            (self.pkg_lbl, lambda: self.info.package if self.info else ""),
+                            (self.path_label, lambda: self.current_path or "")):
+            lbl.bind("<Double-Button-1>",
+                     lambda e, g=getter, lab=lbl: self._copy_text(g(), lab))
+
+        # 分段标签页
+        tabbar = tk.Frame(self, bg=BG)
+        tabbar.pack(fill="x", padx=14, pady=(0, 6))
+        self._tabs = []
+        for i, name in enumerate(("基本信息", "查壳 / 清单", "权限列表", "签名 / 校验")):
+            b = tk.Label(tabbar, text=name, bg=BG, fg=TEXT2 if i else ACCENT,
+                         font=(FONT, 10, "bold"), padx=14, pady=6, cursor="hand2")
+            bar = tk.Frame(tabbar, bg=ACCENT if i == 0 else BG, height=2)
+            b.pack(side="left")
+            bar.pack(side="left", fill="y", pady=(5, 5), padx=(0, 8))
+            b.bind("<Button-1>", lambda e, idx=i: self._select_tab(idx))
+            b.bind("<Enter>", lambda e, idx=i: self._tabs[idx][0].config(fg=TEXT if idx != self._cur else ACCENT))
+            b.bind("<Leave>", lambda e, idx=i: self._tabs[idx][0].config(fg=ACCENT if idx == self._cur else TEXT2))
+            self._tabs.append((b, bar))
+        self._cur = 0
+
+        # 内容卡片: 占据剩余全部高度
+        self.content = RCard(self, radius=14, pad=4, fill_both=True)
+        self.content.pack(fill="both", expand=True, padx=14, pady=(0, 12))
+        cw = self.content.inner
+        cw.pack_propagate(False)
+        self._hs_sync = []          # 各页横向滚动条的同步函数
+
+        def _page():
+            """页面 = [row0 头部条区(可空)] + [row1 内容 canvas + 纵向滚动条(右)]
+            + [row2 横向滚动条(下, 仅内容比视口宽时出现)]。内容宽度按自身需求计算。"""
+            page = tk.Frame(cw, bg=CARD)
+            wrap = tk.Frame(page, bg=CARD)
+            canvas = tk.Canvas(wrap, bg=CARD, highlightthickness=0)
+            vs = ttk.Scrollbar(wrap, orient="vertical", command=canvas.yview,
+                               style="DarkS.Vertical.TScrollbar")
+            hs = ttk.Scrollbar(page, orient="horizontal", command=canvas.xview,
+                               style="DarkS.Horizontal.TScrollbar")
+            canvas.configure(yscrollcommand=vs.set, xscrollcommand=hs.set)
+            wrap.grid(row=1, column=0, sticky="nsew")
+            canvas.pack(side="left", fill="both", expand=True)
+            vs.pack(side="right", fill="y")
+            hs.grid(row=2, column=0, sticky="ew")
+            hs.grid_remove()            # 默认不占高度
+            page.rowconfigure(1, weight=1)
+            page.columnconfigure(0, weight=1)
+            return page, canvas, hs
+
+        def _page_bind(canvas, grid_holder_name, hs=None):
+            """绑定滚动区/内容宽。内容宽度取「视口宽, 内容需求宽」较大者。"""
+            win = canvas.create_window(0, 0, window=getattr(self, grid_holder_name), anchor="nw")
+            grid = getattr(self, grid_holder_name)
+            state = {"shown": False}
+
+            def _sync_hs():
+                if hs is None:
+                    return
+                try:
+                    need, have = grid.winfo_reqwidth(), canvas.winfo_width()
+                    if have <= 1:
+                        return
+                    wide = need > have + 2
+                    if wide and not state["shown"]:
+                        hs.grid(); state["shown"] = True
+                    elif not wide and state["shown"]:
+                        hs.grid_remove(); state["shown"] = False
+                except Exception:
+                    pass
+
+            def _on_content(ev):
+                canvas.configure(scrollregion=canvas.bbox("all"))
+                canvas.itemconfigure(win, width=max(ev.width, canvas.winfo_width()))
+                _sync_hs()
+
+            def _on_canvas(e):
+                canvas.itemconfigure(win, width=max(grid.winfo_reqwidth(), e.width))
+                _sync_hs()
+
+            grid.bind("<Configure>", _on_content)
+            canvas.bind("<Configure>", _on_canvas)
+            # 内容变短时 grid 宽度不变(仍等于视口宽), 不会有 Configure 事件,
+            # 所以把同步函数登记起来, 由 _grid_rows 等内容变更点主动调用
+            self._hs_sync.append(_sync_hs)
+            return win
+
+        # 页1: 基本信息
+        self.page_info, self._info_scroll, self._info_hs = _page()
+        self.info_grid = tk.Frame(self._info_scroll, bg=CARD)
+        self._info_win = _page_bind(self._info_scroll, "info_grid", self._info_hs)
+
+        # 页2: 查壳 / 清单 (顶部结论条 + 明细)
+        self.page_pack, self._pack_scroll, self._pack_hs = _page()
+        self.pack_head = tk.Frame(self.page_pack, bg=CARD)
+        self.pack_head.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 0))
+        self.pack_grid = tk.Frame(self._pack_scroll, bg=CARD)
+        self._pack_win = _page_bind(self._pack_scroll, "pack_grid", self._pack_hs)
+
+        # 页3: 权限列表
+        self.page_perm, self._perm_scroll, self._perm_hs = _page()
+        self.perm_count = tk.Label(self.page_perm, text="", bg=CARD, fg=TEXT2,
+                                   anchor="w", font=(FONT, 9))
+        self.perm_count.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 4))
+        self.perm_grid = tk.Frame(self._perm_scroll, bg=CARD)
+        self._perm_win = _page_bind(self._perm_scroll, "perm_grid", self._perm_hs)
+
+        # 页3: 签名 / 校验
+        self.page_sig, self._sig_scroll, self._sig_hs = _page()
+        # 警示条占页面顶部 (row 0), 滚动区在 row 1
+        self.sig_warn = tk.Frame(self.page_sig, bg=CARD)
+        self.sig_warn.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 0))
+        self.sig_grid = tk.Frame(self._sig_scroll, bg=CARD)
+        self._sig_win = _page_bind(self._sig_scroll, "sig_grid", self._sig_hs)
+
+        self.bind_all("<MouseWheel>", self._on_wheel)
+        self.page_info.pack(fill="both", expand=True)
+
+    def _sync_hscrolls(self):
+        """内容变更后主动同步四个页面的横向滚动条显隐。"""
+        for fn in getattr(self, "_hs_sync", ()):
+            try:
+                fn()
+            except Exception:
+                pass
+
+    def _on_wheel(self, e):
+        for pg, cv in ((self.page_info, self._info_scroll),
+                       (self.page_pack, self._pack_scroll),
+                       (self.page_perm, self._perm_scroll),
+                       (self.page_sig, self._sig_scroll)):
+            if pg.winfo_ismapped():
+                if e.state & 0x0001:  # Shift 按下 -> 横向滚动
+                    cv.xview_scroll(-1 * int(e.delta / 120), "units")
+                else:
+                    cv.yview_scroll(-1 * int(e.delta / 120), "units")
+                return
+
+    def _select_tab(self, idx):
+        if idx == self._cur:
+            return
+        self._cur = idx
+        pages = (self.page_info, self.page_pack, self.page_perm, self.page_sig)
+        for i, (b, bar) in enumerate(self._tabs):
+            active = (i == idx)
+            b.config(fg=ACCENT if active else TEXT2)
+            bar.config(bg=ACCENT if active else BG)
+        for p in pages:
+            p.pack_forget()
+        pages[idx].pack(fill="both", expand=True)
+        self._render_tab(idx)
+
+    # ---- 行渲染 ----
+    def _clear_rows(self, parent):
+        for x in parent.winfo_children():
+            x.destroy()
+
+    def _grid_rows(self, parent, rows):
+        kids = parent.winfo_children()
+        if len(kids) == 2 * len(rows):
+            # 行数不变 -> 复用已有控件只更新文本, 不销毁重建 (消除补全时的整页重绘闪烁)
+            for i, (k, v, _cp) in enumerate(rows):
+                kids[2 * i].config(text=k)
+                kids[2 * i + 1].config(text=str(v))
+            parent.update_idletasks()
+            self._sync_hscrolls()
+            return
+        self._clear_rows(parent)
+        parent.columnconfigure(0, minsize=120)      # 列宽跟随最长标签, 不再写死 20 字符导致截断
+        parent.columnconfigure(1, weight=1)
+        for i, (k, v, _cp) in enumerate(rows):
+            key = tk.Label(parent, text=k, bg=CARD, fg=TEXT2, anchor="w",
+                           font=(FONT, 9), cursor="hand2")
+            key.grid(row=i, column=0, sticky="w", padx=(4, 10), pady=5)
+            val = tk.Label(parent, text=str(v), bg=CARD, fg=TEXT, anchor="w", justify="left",
+                           font=(MONO, 9), cursor="hand2")
+            val.grid(row=i, column=1, sticky="we", pady=5)
+            # 双击复制读当前文本 (控件复用后仍复制最新值)
+            val.bind("<Double-Button-1>", lambda e, lab=val: self._copy_text(lab.cget("text"), lab))
+            key.bind("<Double-Button-1>", lambda e, lab=key: self._copy_text(lab.cget("text"), lab))
+            def _enter(_e, ks=key, vs=val):
+                ks.config(bg=FIELD); vs.config(bg=FIELD)
+            def _leave(_e, ks=key, vs=val):
+                ks.config(bg=CARD); vs.config(bg=CARD)
+            for _w in (key, val):
+                _w.bind("<Enter>", _enter)
+                _w.bind("<Leave>", _leave)
+        parent.update_idletasks()
+        self._sync_hscrolls()
+
+    def _copy_text(self, t, lab=None):
+        if not t:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(str(t))
+        if lab is not None:
+            try:
+                old = lab.cget("fg")
+                lab.config(fg=ACCENT)
+            except tk.TclError:
+                old = None
+            if old is not None:
+                # 400ms 内用户可能已切页/重开文件, 控件被销毁后 config 会抛 TclError
+                def _restore():
+                    try:
+                        if lab.winfo_exists():
+                            lab.config(fg=old)
+                    except tk.TclError:
+                        pass
+                lab.after(400, _restore)
+        self._toast(f"已复制: {str(t)[:40]}{'…' if len(str(t)) > 40 else ''}")
+
+    def _toast(self, text, duration=None, kind="ok"):
+        """底部居中横幅通知: 主题配色, 自动消失, 无需用户点击。
+        kind: 'ok' 完成提示(强调色) / 'warn' 警示(橙红)。"""
+        if getattr(self, "_toast_lbl", None) is not None:
+            self._toast_lbl.destroy()
+            self._toast_lbl = None
+            if self._toast_after:
+                self.after_cancel(self._toast_after)
+        bg = ACCENT if kind == "ok" else "#e8590c"
+        icon = "✔ " if kind == "ok" else "⚠ "
+        lbl = tk.Label(self, text=icon + text, bg=bg, fg="#ffffff", bd=0,
+                       font=(FONT, 9, "bold"), padx=16, pady=7)
+        self._toast_lbl = lbl
+        # 显示在软件窗口底部居中, 不遮挡顶部按钮行, 并避开底部滚动条
+        def _place():
+            lbl.place(relx=0.5, rely=1.0, x=0, y=-16, anchor="s",
+                      width=max(200, self.winfo_width() - 60))
+        _place()
+        lbl.bind("<Configure>", lambda e: _place(), add="+")
+        if duration is None:
+            duration = max(1800, min(6000, 900 * (len(text) // 24 + 1)))
+        self._toast_after = self.after(duration, lambda: self._toast_done(lbl))
+
+    def _toast_done(self, lbl):
+        if lbl is getattr(self, "_toast_lbl", None):
+            lbl.destroy()
+            self._toast_lbl = None
+            self._toast_after = None
+
+    # ---- 加载 / 渲染 (线程只算, 主线程轮询) ----
+    def _err_info(self, path, tb):
+        info = ApkInfo(); info.path = path; info.error = tb; info.phase = "full"
+        info.app_name = os.path.basename(path); info.app_name_default = ""; info.package = ""
+        info.permissions = []; info.architectures = []; info.cert = {}
+        info.icon_bytes = None; info.icon_kind = ""; info.icon_path = ""
+        return info
+
+    def load(self, path):
+        _old = getattr(self, "current_path", None)
+        self.current_path = path
+        # 索引里可能残留上次会话写入的 req 时间戳。若不把它当作"已处理",
+        # 本实例启动后的第一次轮询就会把它当成新的激活请求 -> 自己抢焦点并置顶,
+        # 表现就是"双击打开就一直浮在最前"。
+        try:
+            _e = _idx_read().get(_norm(path)) or {}
+            self._last_req = float(_e.get("req", 0) or 0)
+        except Exception:
+            self._last_req = 0.0
+        self._act_tries = 0
+        try:
+            if _old and _norm(_old) != _norm(path):
+                _d = _idx_read(); _d.pop(_norm(_old), None); _idx_write(_d)
+        except Exception:
+            pass
+        self.after(300, self._register_instance)
+        if getattr(self, "_full_future", None) is not None:
+            try:
+                self._full_future.cancel()
+            except Exception:
+                pass
+            self._full_future = None
+        self._busy = False
+        self.path_label.config(text=path)
+        self.title_lbl.config(text="正在解析…")
+        self.sub_lbl.config(text="")
+        try:
+            qi = ApkReader(path).read_quick()          # 同步, 仅 ~12ms, 首屏立刻有内容
+        except Exception:
+            qi = self._err_info(path, traceback.format_exc())
+        self.render(qi)
+        if getattr(qi, "error", ""):
+            return
+        if self._pool is not None:
+            try:
+                self._full_future = self._pool.submit(parse_full, path)  # 独立进程, 不抢主线程 GIL
+                self.after(40, self._poll_full)
+                return
+            except Exception:
+                self._full_future = None
+        # 进程池不可用 -> 退回后台线程完整解析
+        self._pending_full = None
+        self._busy = True
+
+        def worker_full():
+            try:
+                self._pending_full = ApkReader(path).read()
+            except Exception:
+                self._pending_full = self._err_info(path, traceback.format_exc())
+
+        threading.Thread(target=worker_full, daemon=True).start()
+        self.after(40, self._poll_render)
+
+    def _poll_full(self):
+        fut = getattr(self, "_full_future", None)
+        if fut is None:
+            return
+        if not fut.done():
+            self.after(40, self._poll_full)
+            return
+        self._full_future = None
+        try:
+            info = fut.result()
+        except Exception:
+            info = self._err_info(self.current_path, traceback.format_exc())
+        if getattr(info, "phase", "full") != "full":
+            try:
+                info.phase = "full"
+            except Exception:
+                pass
+        self.render(info)
+
+    def _poll_render(self):
+        if not getattr(self, "_busy", False):
+            return
+        if getattr(self, "_pending_full", None) is not None:
+            info = self._pending_full
+            self._pending_full = None
+            self._busy = False
+            self.render(info)
+        else:
+            self.after(40, self._poll_render)
+
+    def _on_close(self):
+        try:
+            self._unregister_instance()
+        except Exception:
+            pass
+        self._shutdown_pool()
+        try:
+            self.destroy()
+        except Exception:
+            pass
+
+    def _shutdown_pool(self):
+        """关窗时真正结束子进程。
+
+        shutdown(wait=False) 只是不阻塞调用方, 解释器退出时仍会 join 工作进程:
+        大包解析中关窗会留下一个看不见的进程, 解析卡死时更是永远退不出。"""
+        pool = getattr(self, "_pool", None)
+        if pool is None:
+            return
+        self._pool = None
+        # 必须在 shutdown 之前取到进程表: shutdown 之后 _processes 会被清空
+        procs = list((getattr(pool, "_processes", None) or {}).values())
+        try:
+            pool.shutdown(wait=False, cancel_futures=True)   # 3.9+
+        except TypeError:
+            try:
+                pool.shutdown(wait=False)
+            except Exception:
+                pass
+        except Exception:
+            pass
+        for proc in procs:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    def _render_tab(self, idx):
+        i = getattr(self, "info", None)
+        if i is None:
+            return
+        if getattr(i, "error", ""):
+            return          # 解析失败: 各页已在 render 的错误分支里清空, 不再渲染旧数据
+        if getattr(self, "_page_ready", {}).get(idx):
+            return
+        try:
+            if idx == 1:
+                self._render_pack(i)
+            elif idx == 2:
+                self._render_perm(i)
+            elif idx == 3:
+                self._render_sig(i)
+        except Exception:
+            return
+        self._page_ready[idx] = True
+
+    def _render_perm(self, i):
+        self._clear_rows(self.perm_grid)
+        self.perm_count.config(text="共声明 %d 项权限" % len(i.permissions))
+        for n, p in enumerate(i.permissions):
+            row = tk.Frame(self.perm_grid, bg=CARD if n % 2 == 0 else FIELD)
+            row.pack(fill="x")
+            pl = tk.Label(row, text=p, bg=row["bg"], fg=ACCENT, anchor="w",
+                          font=(MONO, 9), cursor="hand2")
+            pl.pack(side="left", padx=(4, 8), pady=4)
+            dtext = describe_perm(p)
+            dl = tk.Label(row, text=dtext, bg=row["bg"], fg=TEXT2, anchor="w",
+                          justify="left", font=(FONT, 9), cursor="hand2")
+            dl.pack(side="left", fill="x", expand=True, pady=4)
+            pl.bind("<Double-Button-1>", lambda e, t=p, lab=pl: self._copy_text(t, lab))
+            dl.bind("<Double-Button-1>", lambda e, t=dtext, lab=dl: self._copy_text(t, lab))
+        self.perm_grid.update_idletasks()
+        self._sync_hscrolls()
+
+    def _render_sig(self, i):
+        c = i.cert or {}
+        for old in list(self.sig_warn.winfo_children()):
+            old.destroy()
+        sc = getattr(i, "signing_consistency", None) or {}
+        if getattr(i, "phase", "full") == "quick":
+            ph = tk.Label(self.sig_warn, text="⏳  签名 / 证书详细分析中…",
+                          bg=FIELD, fg=TEXT2, anchor="w", font=(FONT, 9), padx=10, pady=8)
+            ph.pack(fill="x")
+        elif sc.get("status") in ("mismatch", "suspicious"):
+            title = ("签名证书不一致 - 疑似重签名/破解版"
+                     if sc["status"] == "mismatch" else "疑似破解版 (重签名)")
+            head = tk.Label(self.sig_warn, text="⚠  " + title,
+                            bg="#e8590c", fg="#ffffff", anchor="w",
+                            font=(FONT, 10, "bold"), padx=10, pady=6, cursor="hand2")
+            head.pack(fill="x")
+            detext = "\n".join(sc.get("lines") or [sc.get("detail", "")])
+            det = tk.Label(self.sig_warn, text=detext, bg="#fff3e0", fg="#7c2d12",
+                           anchor="w", justify="left", font=(FONT, 9), padx=10, pady=6,
+                           cursor="hand2")
+            det.pack(fill="x")
+            head.bind("<Double-Button-1>", lambda e, t=title, lab=head: self._copy_text(t, lab))
+            det.bind("<Double-Button-1>", lambda e, t=detext, lab=det: self._copy_text(t, lab))
+        sr = [
+            ("签名方案", i.signatures_summary(), False),
+            ("证书主体 Subject", c.get("subject", "-"), True),
+            ("颁发者 Issuer", c.get("issuer", "-"), True),
+            ("序列号 Serial", c.get("serial", "-"), True),
+            ("签名算法", c.get("sig_alg", "-"), False),
+            ("生效时间", c.get("not_before", "-"), False),
+            ("到期时间", c.get("not_after", "-"), False),
+            ("证书 MD5", c.get("cert_md5", "-"), True),
+            ("证书 SHA-1", c.get("cert_sha1", "-"), True),
+            ("证书 SHA-256", c.get("cert_sha256", "-"), True),
+            ("公钥 SHA-256", c.get("pubkey_sha256", "-"), True),
+        ]
+        self._grid_rows(self.sig_grid, sr)
+
+    def render(self, i):
+        self.info = i
+        if getattr(i, "error", ""):
+            self.title_lbl.config(text="解析失败")
+            self.sub_lbl.config(text="文件可能不是有效的 APK")
+            self.pkg_lbl.config(text="")
+            self.path_label.config(text=getattr(i, "path", "") or self.current_path or "")
+            for row in (self.chip_row, self.badge_row):
+                for c in row.winfo_children():
+                    c.destroy()
+            self.badge_row.grid_remove()
+            # 不能让上一份 APK 的内容留在其它标签页里 (会被当成这次的解析结果)
+            self._page_ready = {}
+            for g in (self.perm_grid, self.sig_grid, self.pack_grid):
+                self._clear_rows(g)
+            for box in (self.sig_warn, self.pack_head):
+                for c in box.winfo_children():
+                    c.destroy()
+            self.perm_count.config(text="")
+            self._icon_last = object()          # 哨兵: 强制重画成占位图
+            self._show_icon(i)
+            self._sync_hscrolls()
+            self._enable_actions(False, False, False, can_any=False)
+            err = str(i.error).replace("\n", " ")
+            self._toast(f"解析失败: {err[:60]}{'…' if len(err) > 60 else ''}",
+                        duration=4500, kind="warn")
+            return
+        self.title_lbl.config(text=i.app_name or i.package or "未知应用")
+        if i.app_name_default and i.app_name_default != i.app_name:
+            self.sub_lbl.config(text=f"默认名称: {i.app_name_default}")
+        else:
+            self.sub_lbl.config(text=i.sdk_level_name or "APK 元数据")
+        self.pkg_lbl.config(text=i.package or "")
+        for c in self.chip_row.winfo_children():
+            c.destroy()
+        chips = []
+        if i.version_name:
+            chips.append(("v " + i.version_name, ACCENT, "#ffffff", ACCENT, i.version_name))
+        if i.version_code:
+            chips.append((f"code {i.version_code}", None, None, None, i.version_code))
+        if i.min_sdk is not None:
+            chips.append((f"minSdk {i.min_sdk}", None, None, None, str(i.min_sdk)))
+        if i.target_sdk is not None:
+            chips.append((f"target {i.target_sdk}", None, None, None, str(i.target_sdk)))
+        archs = list(i.architectures or [])
+        if not archs:
+            abi = "通用"
+        elif len(archs) <= 2:
+            abi = ", ".join(archs)
+        else:
+            abi = "%s +%d" % (archs[0], len(archs) - 1)   # 4 个 ABI 全列会把徽章行撑爆
+        chips.append((abi, None, None, None, ", ".join(archs) or "通用"))
+        for t, f, g, b, cp in chips:
+            chip = make_chip(self.chip_row, t, fill=f, fg=g, border=b)
+            chip.pack(side="left", padx=(0, 7))
+            chip.configure(cursor="hand2")
+            chip.bind("<Double-Button-1>", lambda e, t=cp, lab=chip: self._copy_text(t, lab))
+        # 签名异常: 独占一整行 (与徽章同行会被挤扁, 导致警示文字只剩几个字)
+        for c in self.badge_row.winfo_children():
+            c.destroy()
+        sc = getattr(i, "signing_consistency", None) or {}
+        warn = {"mismatch": "签名不一致 · 疑似重签名", "suspicious": "疑似破解版 · 重签名"}.get(sc.get("status"))
+        if warn:
+            w = tk.Label(self.badge_row, text="⚠ " + warn, bg="#e8590c", fg="#ffffff", bd=0,
+                         highlightthickness=1, highlightbackground="#c2410c", anchor="w",
+                         font=(FONT, 9, "bold"), padx=10, pady=4, cursor="hand2")
+            w.pack(fill="x")
+            w.bind("<Double-Button-1>",
+                   lambda e, t=sc.get("detail", ""), lab=w: self._copy_text(t, lab))
+            self.badge_row.grid()
+        else:
+            self.badge_row.grid_remove()
+        self._show_icon(i)
+
+        ms = f"{i.min_sdk}" if i.min_sdk is not None else "-"
+        ts = f"{i.target_sdk}" if i.target_sdk is not None else "-"
+        xs = f"{i.max_sdk}" if i.max_sdk is not None else "-"
+        rows = [
+            ("应用名称", i.app_name or "-", False),
+            ("默认名称", i.app_name_default or "-", False),
+            ("包名", i.package or "-", True),
+            ("版本名 versionName", i.version_name or "-", True),
+            ("版本号 versionCode", i.version_code or "-", False),
+            ("minSdkVersion", ms, False),
+            ("targetSdkVersion", ts, False),
+            ("maxSdkVersion", xs, False),
+            ("SDK 版本", i.sdk_level_name or "-", False),
+            ("ABI 架构", ", ".join(i.architectures) or "无本地库", True),
+            ("启动 Activity", i.launchable_activity or "-", True),
+            ("入口 Application", getattr(i, "app_class", "") or "未声明", True),
+            ("可调试 debuggable", {True: "是", False: "否", None: "未声明"}[i.debuggable], False),
+            ("允许备份 allowBackup", {True: "是", False: "否", None: "未声明"}[i.allow_backup], False),
+            ("自适应图标", "是" if i.adaptive_icon else "否", False),
+            ("图标文件", i.icon_path or "-", True),
+            ("文件大小", human_size(i.file_size), False),
+            ("文件 SHA-256", i.sha256, True),
+            ("文件 MD5", getattr(i, "md5", "") or "-", True),
+            ("文件 SHA-1", getattr(i, "sha1", "") or "-", True),
+        ]
+        self._grid_rows(self.info_grid, rows)
+        # 惰性: 权限/签名/查壳页只在切到该标签时才建控件 (大幅减少首屏 Tcl 往返)
+        self._page_ready = {0: True}
+        _cur = getattr(self, "_cur", 0)
+        if _cur:
+            self._render_tab(_cur)
+
+        _q = getattr(i, "phase", "full") == "quick"
+        self._enable_actions(
+            can_icon=bool(i.icon_bytes),
+            can_fix=(self.current_path is not None
+                     and _strip_renamed_suffix(self.current_path) != self.current_path
+                     and not _q),
+            # quick 阶段没有资源表, app_name 会退化成包名, 此时重命名会得到 "包名_版本.apk"
+            can_rename=not _q,
+            can_any=not _q,
+        )
+
+    _CONF_CN = {"high": "高", "medium": "中", "low": "低"}
+
+    def _head_bar(self, text, sub=None, kind="warn"):
+        """查壳页顶部结论条 (配色与破解警示一致), 双击可复制。"""
+        if kind == "warn":
+            bg, fg2, fgc = "#e8590c", "#fff3e0" if not IS_DARK else "#2a1a10", "#7c2d12" if not IS_DARK else "#f0c0a0"
+        elif kind == "ok":
+            bg, fg2, fgc = OK, FIELD, TEXT2
+        else:
+            bg, fg2, fgc = STROKE, FIELD, TEXT2
+        head = tk.Label(self.pack_head, text=text, bg=bg, fg="#ffffff", anchor="w",
+                        font=(FONT, 10, "bold"), padx=10, pady=6, cursor="hand2")
+        head.pack(fill="x")
+        head.bind("<Double-Button-1>", lambda e, t=text, lab=head: self._copy_text(t, lab))
+        if sub:
+            det = tk.Label(self.pack_head, text=sub, bg=fg2, fg=fgc, anchor="w",
+                           justify="left", font=(FONT, 9), padx=10, pady=6, cursor="hand2")
+            det.pack(fill="x")
+            det.bind("<Double-Button-1>", lambda e, t=sub, lab=det: self._copy_text(t, lab))
+
+    def _render_pack(self, i):
+        for w in list(self.pack_head.winfo_children()):
+            w.destroy()
+        self._clear_rows(self.pack_grid)
+        if getattr(i, "phase", "full") == "quick":
+            self._head_bar("⏳  查壳 / 清单详细分析中…",
+                           "正在后台解析资源表、签名证书与 dex 特征，稍后自动显示完整结果",
+                           kind="none")
+            self._grid_rows(self.pack_grid, [("查壳结论", "分析中…", False)])
+            return
+        pk = list(getattr(i, "packers", []) or [])
+        fake = list(getattr(i, "fake_packers", []) or [])
+        hint = getattr(i, "packer_hint", "") or ""
+        sc = getattr(i, "signing_consistency", None) or {}
+        rows = []
+        if pk:
+            names = "、".join(p.get("vendor", "?") for p in pk)
+            top = max(pk, key=lambda p: p.get("score", 0))
+            self._head_bar(
+                "⚠  检测到加固 / 壳: " + names,
+                "置信度 " + self._CONF_CN.get(top.get("confidence"), "-") + " · 证据:\n" +
+                "\n".join(ev for p in pk for ev in p.get("evidence", [])) +
+                "\n加固=业务代码被壳保护, 静态信息仍完整但代码不可见; 也是重打包/破解版的常见特征")
+            rows.append(("查壳结论", f"检出 {len(pk)} 个厂商特征", False))
+            for p in pk:
+                det = f"{self._CONF_CN.get(p.get('confidence'), '-')}可信 · 分值 {p.get('score', 0)} · " + ", ".join(p.get("evidence", []))
+                if p.get("note"):
+                    det += f"  [{p['note']}]"
+                rows.append((p.get("vendor", "?"), det, True))
+        elif fake or hint:
+            self._head_bar("⚠  未匹配到厂商特征, 但存在壳/重打包迹象",
+                           "\n".join(fake + ([hint] if hint else [])), kind="warn")
+            rows.append(("查壳结论", "未识别厂商特征, 但有可疑迹象", False))
+        else:
+            self._head_bar("✔  未检测到已知加固 / 壳特征",
+                           "文件可能未加固, 或使用了本软件特征库之外的自定义壳", kind="ok")
+            rows.append(("查壳结论", "未检出已知加固特征", False))
+        for f in fake:
+            rows.append(("伪加固警告", f, True))
+        if sc.get("status") in ("mismatch", "suspicious"):
+            tag = ("签名证书不一致 - 疑似重签名/破解版" if sc["status"] == "mismatch"
+                   else "疑似破解版 (重签名)")
+            det_rows = sc.get("lines") or [sc.get("detail", "")]
+            rows.append(("重签名检测", tag + " —\n" + "\n".join("· " + x for x in det_rows), True))
+        rows.append(("入口 Application", getattr(i, "app_class", "") or "未声明", True))
+        rows.append(("屏幕支持 supports-screens", getattr(i, "supports_screens", "") or "未声明", True))
+        rows.append(("语言清单 localeList", getattr(i, "locale_list", "") or "未声明", True))
+        feats = list(getattr(i, "features", []) or [])
+        rows.append(("uses-feature", (f"共 {len(feats)} 项") if feats else "无声明", False))
+        for f in feats:
+            rows.append(("  · feature", f, True))
+        names = list(getattr(i, "app_names_all", []) or [])
+        rows.append(("应用名多语言", f"{len(names)} 种" if names else "仅 1 种 (默认)", False))
+        for l, v in names:
+            rows.append((f"  · [{l}]", v, True))
+        self._grid_rows(self.pack_grid, rows)
+
+    def _enable_actions(self, can_icon, can_fix, can_rename, can_any=True):
+        self.btn_report.set_state(can_any)
+        self.btn_custom.set_state(can_any)
+        self.btn_icon.set_state(can_icon)
+        self.btn_fixext.set_state(can_fix)
+        self.btn_rename.set_state(can_rename)
+
+    def _show_icon(self, i):
+        _b = i.icon_bytes
+        if getattr(self, "_icon_last", "x") == _b:
+            return          # 图标字节没变 -> 不重画 (避免补全时的图标闪烁)
+        self._icon_last = _b
+        self.icon_canvas.delete("all")
+        self.icon_canvas.create_polygon(_rpts(2, 2, 70, 70, 16), fill=FIELD,
+                                        outline=STROKE, smooth=True)
+        b = i.icon_bytes
+        if not b:
+            self.icon_canvas.create_text(36, 36, text="APK", fill=MUTED, font=(FONT, 11, "bold"))
+            return
+        img = None
+        if HAVE_PIL:
+            try:
+                pil = Image.open(io.BytesIO(b)).convert("RGBA")
+                pil.thumbnail((60, 60))
+                w, h = pil.size
+                r = max(4, int(min(w, h) * 0.18))
+                mask = Image.new("L", (w, h), 0)
+                from PIL import ImageDraw
+                ImageDraw.Draw(mask).rounded_rectangle([0, 0, w-1, h-1], radius=r, fill=255)
+                pil.putalpha(mask)
+                img = ImageTk.PhotoImage(pil)
+            except Exception:
+                img = None
+        if img is None and i.icon_kind == "png":
+            try:
+                img = tk.PhotoImage(data=base64.b64encode(b))
+                img = img.subsample(max(1, img.width() // 60), max(1, img.height() // 60))
+            except Exception:
+                img = None
+        if img is not None:
+            self._photo = img
+            self.icon_canvas.create_image(36, 36, image=img, anchor="center")
+        else:
+            self.icon_canvas.create_text(36, 36, text=f".{i.icon_kind}", fill=MUTED,
+                                         font=(FONT, 11, "bold"))
+
+    # ---- 用户操作 ----
+    def _top_hwnd(self):
+        try:
+            import ctypes, ctypes.wintypes as wt
+            u = ctypes.windll.user32
+            t = 0
+            try:
+                u.GetAncestor.restype = wt.HWND
+                u.GetAncestor.argtypes = [wt.HWND, ctypes.c_uint]
+                t = int(u.GetAncestor(wt.HWND(self.winfo_id()), 2) or 0)   # GA_ROOT = 真正的顶层窗口
+            except Exception:
+                t = 0
+            if not t:
+                u.GetParent.restype = wt.HWND
+                u.GetParent.argtypes = [wt.HWND]
+                t = int(u.GetParent(wt.HWND(self.winfo_id())) or 0)
+            return t or self.winfo_id()
+        except Exception:
+            return self.winfo_id()
+
+    def _register_instance(self):
+        try:
+            cp = getattr(self, "current_path", None)
+            if not cp:
+                return
+            d = _idx_read()
+            key = _norm(cp)
+            old = d.get(key) or {}
+            try:
+                req = float(old.get("req", 0) or 0)      # 保留待处理的激活请求, 别被登记覆盖掉
+            except Exception:
+                req = 0.0
+            d[key] = {"pid": os.getpid(), "hwnd": self._top_hwnd(), "req": req}
+            _idx_write(d)
+        except Exception:
+            pass
+
+    def _unregister_instance(self):
+        try:
+            cp = getattr(self, "current_path", None)
+            if not cp:
+                return
+            d = _idx_read()
+            d.pop(_norm(cp), None)
+            _idx_write(d)
+        except Exception:
+            pass
+
+    def _activation_poll(self):
+        try:
+            import ctypes
+            cp = getattr(self, "current_path", None)
+            if cp:
+                # 索引文件没变就不解析 JSON (原来是每 200ms 无条件 json.load)
+                try:
+                    st = os.stat(_idx_file())
+                    stamp = (st.st_mtime_ns, st.st_size)
+                except OSError:
+                    stamp = None
+                if stamp != getattr(self, "_idx_stamp", None):
+                    self._idx_stamp = stamp
+                    ent = _idx_read().get(_norm(cp))
+                    if ent:
+                        r = float(ent.get("req", 0) or 0)
+                        if r > getattr(self, "_last_req", 0.0) + 1e-6:
+                            th = self._top_hwnd()
+                            tries = int(getattr(self, "_act_tries", 0))
+                            _diag("poll sees req=%.3f last=%.3f tries=%d self_top=%d cp=%s" % (
+                                r, getattr(self, "_last_req", 0.0), tries, th, cp))
+                            _activate_hwnd(th)
+                            try:
+                                done = (ctypes.windll.user32.GetForegroundWindow() & 0xFFFFFFFF) == (th & 0xFFFFFFFF)
+                            except Exception:
+                                done = True
+                            tries += 1
+                            if done or tries >= 6:      # 最多试 ~3s, 不要无限重复抢焦点
+                                self._last_req = r
+                                self._act_tries = 0
+                            else:
+                                self._act_tries = tries
+        except Exception:
+            pass
+        try:
+            self.after(500, self._activation_poll)
+        except Exception:
+            pass
+
+    def _enable_drop(self):
+        if self._drop_hook is None:
+            self._drop_hook = enable_file_drop(self, self._on_drop_files)
+
+    def _on_drop_files(self, files):
+        """拖进窗口 = 点「打开 APK」，多个文件时取第一个有效文件。"""
+        _diag("drop.files n=%d first=%s" % (len(files), files[0] if files else ""))
+        for f in files:
+            if f and os.path.isfile(f):
+                self.load(f)
+                return
+        self._toast("拖进来的不是文件", kind="warn")
+
+    def on_open(self):
+        p = filedialog.askopenfilename(title="选择 APK 文件 (支持 .apk / .apk.1 / .apk(3).1 等格式)",
+                                       filetypes=FILETYPES)
+        if p:
+            self.load(p)
+
+    def on_copy(self):
+        if not self.info or not hasattr(self.info, "to_text"):
+            self._toast("还没有加载任何 APK", kind="warn")
+            return
+        self.clipboard_clear()
+        self.clipboard_append(self.info.to_text())
+        self._toast("已复制全部信息到剪贴板")
+
+    def on_export_report(self):
+        """导出 .txt / .json 文件信息报告。"""
+        i = self.info
+        if not i or getattr(i, "error", ""):
+            self._toast("还没有加载任何 APK", kind="warn")
+            return
+        app = _sanitize(i.app_name or i.package or "app")
+        ver = _sanitize(i.version_name or "")
+        stem = f"{app}_{ver}" if ver else app
+        dst = filedialog.asksaveasfilename(
+            title="导出 APK 信息报告",
+            initialfile=stem + "_APK信息.txt",
+            defaultextension=".txt",
+            filetypes=[("文本报告 (*.txt)", "*.txt"),
+                       ("JSON 报告 (*.json)", "*.json"),
+                       ("所有文件 (*.*)", "*.*")],
+        )
+        if not dst:
+            return
+        as_json = dst.lower().endswith(".json")
+        try:
+            if as_json:
+                txt = json.dumps(i.to_dict(), ensure_ascii=False, indent=2)
+            else:
+                txt = i.to_text()
+            # txt 用 utf-8-sig 便于记事本/Excel 正确识别中文
+            with open(dst, "w", encoding="utf-8-sig" if not as_json else "utf-8",
+                      newline="") as f:
+                f.write(txt)
+            size = human_size(os.path.getsize(dst))
+        except OSError as e:
+            self._toast(f"报告导出失败: {e}", kind="warn")
+            return
+        self._toast(f"报告已导出: {dst} ({size})")
+
+    def _png_bytes(self):
+        """把应用图标统一转换为 PNG 字节 (webp/jpeg 等经 PIL 转换)。"""
+        i = self.info
+        b = i.icon_bytes
+        if i.icon_kind == "png":
+            return b, "png"
+        if HAVE_PIL:
+            try:
+                img = Image.open(io.BytesIO(b)).convert("RGBA")
+                buf = io.BytesIO()
+                img.save(buf, "PNG")
+                return buf.getvalue(), "png"
+            except Exception:
+                pass
+        return b, i.icon_kind
+
+    def on_export_icon(self):
+        i = self.info
+        if not i or not i.icon_bytes:
+            self._toast("当前 APK 没有可导出的图标", kind="warn")
+            return
+        app = _sanitize(i.app_name or i.package or "app")
+        data, kind = self._png_bytes()
+        init = os.path.join(os.path.dirname(self.current_path or "."), app + "_icon.png")
+        ftypes = [("PNG 图片", "*.png")]
+        if kind != "png":
+            ftypes.append((f"原始格式 (*.{kind})", f"*.{kind}"))
+        ftypes.append(("所有文件", "*.*"))
+        dst = filedialog.asksaveasfilename(
+            title="导出 APK 图标 (PNG)" if kind == "png" else f"导出 APK 图标 ({kind.upper()})",
+            initialfile=(os.path.basename(init) if kind == "png"
+                         else os.path.splitext(os.path.basename(init))[0] + "." + kind),
+            defaultextension=".png" if kind == "png" else "." + kind,
+            filetypes=ftypes,
+        )
+        if not dst:
+            return
+        if not dst.lower().endswith(".png") and kind == "png":
+            dst += ".png"
+        try:
+            with open(dst, "wb") as f:
+                f.write(data)
+        except OSError as e:
+            self._toast(f"导出失败: {e}", kind="warn")
+            return
+        extra = "" if kind == "png" else f" (原始 {kind.upper()} 格式, 未转换)"
+        if kind == "png":
+            self._toast(f"图标已导出为 PNG: {dst} ({human_size(len(data))})")
+        else:
+            self._toast(f"图标已导出: {dst} ({human_size(len(data))}{extra}); "
+                        f"安装 Pillow 后可自动转 PNG", duration=5200, kind="warn")
+
+    def on_fix_extension(self):
+        src = self.current_path
+        if not src:
+            return
+        dst = _strip_renamed_suffix(src)
+        if dst == src:
+            self._toast("文件扩展名已经是 .apk，无需修改", kind="warn")
+            return
+        self._do_rename(src, dst, "已改回 .apk 扩展名")
+
+    def on_rename_app(self):
+        """base.apk -> 应用名_版本名.apk (优先中文名称)"""
+        i = self.info
+        src = self.current_path
+        if not src or not i or getattr(i, "error", ""):
+            return
+        app = _sanitize(i.app_name or i.package or os.path.splitext(os.path.basename(src))[0])
+        ver = _sanitize(i.version_name or "")
+        stem = f"{app}_{ver}" if ver else app
+        target = os.path.join(os.path.dirname(src), stem + ".apk")
+        if os.path.abspath(target) == os.path.abspath(src):
+            self._toast("文件名已经是目标名称，无需修改", kind="warn")
+            return
+        dst = _unique(target, exclude=src)
+        self._do_rename(src, dst, "已重命名为应用名称")
+
+    def on_rename_custom(self):
+        """自定义命名: 弹出输入框, 保存为 <名称>.apk (同目录)。"""
+        src = self.current_path
+        if not src:
+            self._toast("还没有加载任何 APK", kind="warn")
+            return
+        i = self.info
+        default = ""
+        if i and not getattr(i, "error", ""):
+            app = _sanitize(i.app_name or i.package or "")
+            ver = _sanitize(getattr(i, "version_name", "") or "")
+            default = f"{app}_{ver}" if ver else app
+        if not default:
+            default = os.path.splitext(os.path.basename(_strip_renamed_suffix(src)))[0]
+        name = self._ask_text("自定义文件名", "输入新的文件名 (不含扩展名):", default)
+        if name is None:
+            return
+        name = _sanitize(name)
+        if name.lower().endswith(".apk"):
+            name = name[:-4].strip()
+        if not name:
+            self._toast("名称为空, 已取消", kind="warn")
+            return
+        target = os.path.join(os.path.dirname(src), name + ".apk")
+        if os.path.abspath(target) == os.path.abspath(src):
+            self._toast("文件名已经是该名称，无需修改", kind="warn")
+            return
+        dst = _unique(target, exclude=src)
+        self._do_rename(src, dst, "已按自定义名称重命名")
+
+    def _ask_text(self, title, prompt, default=""):
+        """主题化单行输入对话框 (跟随米色/深色配色)。确定返回字符串, 取消返回 None。"""
+        dlg = tk.Toplevel(self)
+        dlg.title(title)
+        dlg.configure(bg=BG)
+        dlg.resizable(False, False)
+        dlg.transient(self)
+        box = RCard(dlg, radius=12, pad=14)
+        box.pack(fill="both", expand=True, padx=14, pady=14)
+        inner = box.inner
+        tk.Label(inner, text=prompt, bg=CARD, fg=TEXT, anchor="w",
+                 font=(FONT, 10)).pack(fill="x")
+        var = tk.StringVar(value=default)
+        ent = tk.Entry(inner, textvariable=var, bg=FIELD, fg=TEXT, insertbackground=TEXT,
+                       relief="flat", highlightthickness=1, highlightbackground=STROKE,
+                       highlightcolor=ACCENT, font=(MONO, 11))
+        ent.pack(fill="x", pady=(8, 4), ipady=6)
+        preview = tk.Label(inner, text="", bg=CARD, fg=MUTED, anchor="w", font=(MONO, 8))
+        preview.pack(fill="x")
+        result = {}
+
+        def upd(*_a):
+            n = _sanitize(var.get() or " ")
+            preview.config(text="将保存为: " + os.path.basename(n) + ".apk")
+
+        var.trace_add("write", upd)
+        upd()
+        row = tk.Frame(inner, bg=CARD)
+        row.pack(fill="x", pady=(12, 0))
+        btns = []
+
+        def ok(_e=None):
+            result["v"] = var.get()
+            dlg.destroy()
+
+        def cancel(_e=None):
+            result["v"] = None
+            dlg.destroy()
+
+        for txt, cmd, kind in (("确定", ok, "primary"), ("取消", cancel, "ghost")):
+            b = RButton(row, txt, command=cmd, kind=kind, height=26, bg=CARD)
+            b.pack(side="right", padx=(8, 0))
+            btns.append(b)
+        dlg.bind("<Return>", ok)
+        dlg.bind("<Escape>", cancel)
+        dlg.update_idletasks()
+        x = self.winfo_rootx() + max(0, (self.winfo_width() - dlg.winfo_reqwidth()) // 2)
+        y = self.winfo_rooty() + max(0, (self.winfo_height() - dlg.winfo_reqheight()) // 2)
+        dlg.geometry(f"+{x}+{y}")
+        ent.focus_set()
+        ent.selection_range(0, "end")
+        dlg.grab_set()
+        self.wait_window(dlg)
+        return result.get("v", None)
+
+    def _do_rename(self, src, dst, what):
+        if os.path.exists(dst):
+            if not messagebox.askyesno(APP_TITLE,
+                                       f"目标文件已存在:\n{dst}\n\n覆盖它吗？（覆盖后原文件不再保留）"):
+                return
+            try:
+                os.replace(src, dst)
+            except OSError as e:
+                self._toast(f"重命名失败: {e}", kind="warn")
+                return
+        else:
+            try:
+                os.rename(src, dst)
+            except OSError as e:
+                self._toast(f"重命名失败: {e}", kind="warn")
+                return
+        self._toast(f"{what}: {dst}  正在重新加载…")
+        self.load(dst)
+
+
+# =====================================================================
+#  安装 / 卸载
+#  ---------------------------------------------------------------------
+#  打包成 --onefile 后是一个独立 exe, 自带安装器:
+#    * 双击(带不带 .apk 都行) -> 弹出安装界面, 安装路径可改, 默认 D:\Program Files\APK-INFO-VIEWER
+#    * 安装目录里有 uninstall.exe, 双击即可卸载
+#    * 同时在「控制面板 -> 程序和功能」登记卸载项
+#  没有"绿色模式": 没装就装, 装了就正常看文件。
+# =====================================================================
+PUBLISHER    = "APK INFO VIEWER"
+PROGID       = "ApkSee.apk"
+_MENU_NAME   = "查看 APK 信息 (APK Info Viewer)"
+_MENU_RENAME = "一键改名 (APK Info Viewer)"   # 右键菜单第二项
+_AUMID       = "ApkSee.ApkInfoViewer.v2"
+_EXTS        = [".apk"] + [".%d" % i for i in range(1, 10)]
+_SETTINGS    = r"Software\ApkSee"
+_BACKUPKEY   = r"Software\ApkSee\backup"
+_UNINST_KEY  = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\APK-INFO-VIEWER"
+APP_EXE_NAME = "APK-INFO-VIEWER.exe"
+UNINST_NAME  = "uninstall.exe"
+MARK_NAME    = "install.info"
+APP_FOLDER   = "APK-INFO-VIEWER"      # 安装时自动建这一层, 保证目录基本是空的
+RUNTIME_DIR  = "_internal"            # 目录版打包的运行时目录
+PAYLOAD_DIR  = "payload"              # 单 exe 安装包里内嵌的目录版产物放在这一层
+PORTABLE_MARK = "portable.txt"        # 绿色版标记: exe 旁边有它就不走安装流程
+
+# 本程序在安装目录里"拥有"的东西。安装/卸载只碰这些, 其它文件一律不碰。
+_OWN_FILES = {APP_EXE_NAME.lower(), UNINST_NAME.lower(), MARK_NAME.lower()}
+_OWN_DIRS  = {RUNTIME_DIR.lower()}               # 目录版布局的运行时目录
+_OWN_PREFIX = ".apksee-"                         # 自身留下的临时残片
+
+
+def _partition_dir(dst):
+    """把目录内容分成 (本程序的文件, 陌生的文件)。"""
+    own, foreign = [], []
+    try:
+        names = os.listdir(dst)
+    except OSError:
+        return own, foreign
+    for name in names:
+        p = os.path.join(dst, name)
+        low = name.lower()
+        if low in _OWN_FILES or low in _OWN_DIRS or low.startswith(_OWN_PREFIX):
+            own.append(p)
+        else:
+            foreign.append(p)
+    return own, foreign
+
+
+def _remove_owned(paths, skip=()):
+    """只删除传入的这些路径(调用方已确认是本程序的), skip 里的跳过。"""
+    skipped = {os.path.normcase(os.path.abspath(s)) for s in skip if s}
+    gone, failed = [], []
+    for p in paths:
+        if os.path.normcase(os.path.abspath(p)) in skipped:
+            continue
+        try:
+            if os.path.isdir(p):
+                shutil.rmtree(p, ignore_errors=False)
+            else:
+                os.remove(p)
+            gone.append(p)
+        except OSError:
+            failed.append(p)
+    return gone, failed
+
+
+def _frozen():
+    return bool(getattr(sys, "frozen", False))
+
+
+# ---------- 打包产物布局 ----------
+def _bundle_dir():
+    """安装源根目录 —— 也就是"待铺到安装目录去的那棵树的根"。
+
+    三种布局:
+      1. **单 exe 安装包**(发给用户的那个文件): 里面内嵌了目录版产物, 落在
+         sys._MEIPASS\\payload, 底下才是 APK-INFO-VIEWER.exe + _internal。
+         分发物只有一个 exe, 装完是目录形态, 日常运行零解压。
+      2. **目录版**(exe 旁边带 _internal): 根就是 exe 所在目录。
+      3. **源码直跑**: 脚本所在目录。
+
+    注意 2 里别用 sys._MEIPASS: PyInstaller 6 在目录版里把它指向了 _internal,
+    拿它当根会把 _internal 里的东西当成根目录内容, 铺出来就全挤在安装目录根上了。
+    所以先看 _MEIPASS 底下有没有 payload, 有才算 1, 没有就走 exe 所在目录。
+    """
+    if getattr(sys, "frozen", False):
+        mp = getattr(sys, "_MEIPASS", "")
+        if mp:
+            p = os.path.join(mp, PAYLOAD_DIR)
+            if os.path.isdir(os.path.join(p, RUNTIME_DIR)):
+                return p
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _is_setup_package():
+    """当前跑的是不是"单 exe 安装包"(而不是已经装好的程序)。"""
+    if not getattr(sys, "frozen", False):
+        return False
+    return os.path.normcase(_bundle_dir()) != os.path.normcase(
+        os.path.dirname(os.path.abspath(sys.executable)))
+
+
+def _is_portable():
+    """绿色版: exe 旁边有 portable.txt 标记。
+
+    绿色版解压即用, 不写注册表、不建快捷方式、不弹安装界面, 也不和已安装版
+    共用单实例索引(否则右键打开会跳到另一个版本去)。
+    """
+    root = os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.isfile(os.path.join(root, PORTABLE_MARK))
+
+
+def _bundle_is_onedir():
+    """安装源是不是目录形态(exe 旁边带 _internal)。"""
+    return os.path.isdir(os.path.join(_bundle_dir(), RUNTIME_DIR))
+
+
+def _bundle_files():
+    """待安装的文件清单 [(相对路径, 绝对路径)]。
+
+    目录形态会把 _internal 整个带上; 万一拿到的只是单个 exe, 就只装它自己。
+    """
+    root = _bundle_dir()
+    if not _bundle_is_onedir():
+        exe = os.path.abspath(sys.executable)
+        if os.path.isfile(exe) and os.path.basename(exe).lower() == APP_EXE_NAME.lower():
+            return [(APP_EXE_NAME, exe)]
+        return []
+    out = []
+    skip = {UNINST_NAME.lower(), MARK_NAME.lower()}
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for fn in filenames:
+            full = os.path.join(dirpath, fn)
+            rel = os.path.relpath(full, root)
+            if rel.lower() in skip:
+                continue
+            out.append((rel, full))
+    out.sort(key=lambda t: t[0].lower())
+    return out
+
+
+def _is_own_rel(rel):
+    """相对路径是不是本程序自己的东西(用于覆盖安装时过滤掉用户文件)。"""
+    low = rel.lower()
+    first = low.split(os.sep)[0]
+    if first in _OWN_DIRS or first.startswith(_OWN_PREFIX):
+        return True
+    return low in _OWN_FILES
+
+
+def _split_tree(path, root, rels_set):
+    """把目录树里的文件分成"清单里有的"和"清单里没有的"两类, 各返回绝对路径列表。
+
+    这是"整个目录敢不敢一起 rmdir /s"的唯一依据 —— 只有 foreign 为空才敢整棵删。
+
+    这里**不能**像别处那样用 _is_own_rel 兜底: 它只看第一层目录名,
+    只要放在 _internal 下面, 用户随手丢进去的文件也会被当成自家的,
+    一 rmdir /s 就跟着整棵没了 —— 那就是误删。
+    所以只认安装清单; 清单不存在(老版本/被删掉)时 rels_set 为空,
+    什么都匹配不上, 全部算别人的, 于是不整棵删: 宁可留下目录, 也不误删。
+
+    空目录不校验: 清单只记录文件, 空目录里没有数据, 跟着父目录一起消失没损失。
+    """
+    own, foreign = [], []
+    for dirpath, _dirnames, filenames in os.walk(path):
+        for fn in filenames:
+            full = os.path.join(dirpath, fn)
+            rel = os.path.relpath(full, root).lower()
+            (own if rel in rels_set else foreign).append(full)
+    return own, foreign
+
+
+def _resolve_dst(path):
+    """安装位置归一: 末尾不是软件名就自动补一层, 保证目录基本是空的。"""
+    p = os.path.normpath(os.path.expandvars(path.strip().strip('"')))
+    if os.path.basename(p).upper() != APP_FOLDER.upper():
+        p = os.path.join(p, APP_FOLDER)
+    return p
+
+
+# ---------- 快捷方式 ----------
+class _GUID(ctypes.Structure):
+    _fields_ = [("Data1", ctypes.c_ulong), ("Data2", ctypes.c_ushort),
+                ("Data3", ctypes.c_ushort), ("Data4", ctypes.c_ubyte * 8)]
+
+
+def _guid(d1, d4_last):
+    g = _GUID()
+    g.Data1, g.Data2, g.Data3 = d1, 0, 0
+    for i in range(8):
+        g.Data4[i] = 0
+    g.Data4[0] = 0xC0
+    g.Data4[7] = d4_last
+    return g
+
+
+_CLSID_SHELLLINK = _guid(0x00021401, 0x46)
+_IID_ISHELLLINKW = _guid(0x000214F9, 0x46)
+_IID_IPERSISTFILE = _guid(0x0000010B, 0x46)
+
+
+def _vt(ptr, idx, *argtypes):
+    """取 COM 对象的第 idx 个虚函数。返回的函数第一个参数是 this 指针。"""
+    vtbl = ctypes.cast(ptr, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p)))[0]
+    proto = ctypes.WINFUNCTYPE(ctypes.HRESULT, ctypes.c_void_p, *argtypes)
+    return proto(vtbl[idx])
+
+
+def _shell_folder(csidl):
+    try:
+        buf = ctypes.create_unicode_buffer(260)
+        if ctypes.windll.shell32.SHGetFolderPathW(None, csidl, None, 0, buf) == 0:
+            return buf.value
+    except Exception:
+        pass
+    return ""
+
+
+CSIDL_PROGRAMS = 0x0002
+CSIDL_DESKTOPDIRECTORY = 0x0010
+
+
+def _make_lnk(lnk_path, target, workdir, icon_src, desc):
+    """用 IShellLink + IPersistFile 建一个 .lnk(不依赖 pywin32)。成功返回 True。"""
+    ole32 = ctypes.windll.ole32
+    ole32.CoCreateInstance.argtypes = [ctypes.POINTER(_GUID), ctypes.c_void_p, ctypes.c_ulong,
+                                       ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p)]
+    ole32.CoCreateInstance.restype = ctypes.HRESULT
+    ole32.CoInitialize(None)
+    p_sl = ctypes.c_void_p()
+    try:
+        ole32.CoCreateInstance(ctypes.byref(_CLSID_SHELLLINK), None, 1,      # INPROC_SERVER
+                               ctypes.byref(_IID_ISHELLLINKW), ctypes.byref(p_sl))
+        _vt(p_sl, 20, ctypes.c_wchar_p)(p_sl, target)                        # SetPath
+        _vt(p_sl, 9, ctypes.c_wchar_p)(p_sl, workdir)                        # SetWorkingDirectory
+        _vt(p_sl, 7, ctypes.c_wchar_p)(p_sl, desc)                           # SetDescription
+        _vt(p_sl, 17, ctypes.c_wchar_p, ctypes.c_int)(p_sl, icon_src, 0)     # SetIconLocation
+        p_pf = ctypes.c_void_p()
+        _vt(p_sl, 0, ctypes.POINTER(_GUID), ctypes.POINTER(ctypes.c_void_p))(
+            p_sl, ctypes.byref(_IID_IPERSISTFILE), ctypes.byref(p_pf))       # QueryInterface
+        _vt(p_pf, 6, ctypes.c_wchar_p, ctypes.c_int)(p_pf, lnk_path, 1)      # Save
+        _vt(p_pf, 2)(p_pf)                                                   # Release
+        _vt(p_sl, 2)(p_sl)
+        return os.path.isfile(lnk_path)
+    except Exception:
+        return False
+    finally:
+        try:
+            ole32.CoUninitialize()
+        except Exception:
+            pass
+
+
+def _shortcut_paths():
+    """返回 (桌面快捷方式, 开始菜单快捷方式) 的路径, 取不到的给空串。"""
+    name = "%s.lnk" % APP_NAME
+    desk = _shell_folder(CSIDL_DESKTOPDIRECTORY)
+    prog = _shell_folder(CSIDL_PROGRAMS)
+    return ((os.path.join(desk, name) if desk else ""),
+            (os.path.join(prog, name) if prog else ""))
+
+
+def _make_shortcuts(dst):
+    """在桌面和开始菜单各建一个快捷方式, 返回成功创建的 .lnk 路径列表。"""
+    app_exe = os.path.join(dst, APP_EXE_NAME)
+    made = []
+    for p in _shortcut_paths():
+        if not p:
+            continue
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+        except OSError:
+            pass
+        if _make_lnk(p, app_exe, dst, app_exe, "%s %s" % (APP_NAME, "查看 APK 信息")):
+            made.append(p)
+    return made
+
+
+# ---------- 运行中的主程序 ----------
+def _app_windows(dst=None):
+    """标题是 APP_TITLE、且进程 exe 确实在 dst 里的窗口 [(hwnd, pid)]。"""
+    out = []
+    try:
+        from ctypes import wintypes
+        u = ctypes.windll.user32
+        k32 = ctypes.windll.kernel32
+        want = os.path.normcase(os.path.abspath(dst)) if dst else ""
+        k32.OpenProcess.restype = wintypes.HANDLE
+        k32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD,
+                                                   wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+
+        def exe_of(pid):
+            h = k32.OpenProcess(0x1000, False, pid)          # QUERY_LIMITED_INFORMATION
+            if not h:
+                return ""
+            try:
+                n = wintypes.DWORD(520)
+                buf = ctypes.create_unicode_buffer(520)
+                if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)):
+                    return buf.value
+                return ""
+            finally:
+                k32.CloseHandle(h)
+
+        def cb(h, lp):
+            if u.IsWindowVisible(h):
+                n = u.GetWindowTextLengthW(h)
+                if n:
+                    b = ctypes.create_unicode_buffer(n + 1)
+                    u.GetWindowTextW(h, b, n + 1)
+                    if _title_is_ours(b.value):
+                        pid = wintypes.DWORD()
+                        u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                        if not want or os.path.normcase(os.path.dirname(exe_of(pid.value))) == want:
+                            out.append((h, pid.value))
+            return True
+
+        u.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(cb), 0)
+    except Exception:
+        pass
+    return out
+
+
+def _app_in_use(dst=None):
+    return bool(_app_windows(dst))
+
+
+def _close_running_app(dst, wait=6.0):
+    """先发 WM_CLOSE 让它自己退, 超时再 TerminateProcess。返回是否已全部关闭。"""
+    wins = _app_windows(dst)
+    if not wins:
+        return True
+    u = ctypes.windll.user32
+    k32 = ctypes.windll.kernel32
+    WM_CLOSE = 0x0010
+    for h, _pid in wins:
+        u.PostMessageW(h, WM_CLOSE, 0, 0)
+    t0 = time.time()
+    while time.time() - t0 < wait:
+        time.sleep(0.2)
+        if not _app_windows(dst):
+            return True
+    for _h, pid in _app_windows(dst):
+        h = k32.OpenProcess(0x0001, False, pid)              # PROCESS_TERMINATE
+        if h:
+            k32.TerminateProcess(h, 1)
+            k32.CloseHandle(h)
+    time.sleep(0.5)
+    return not _app_windows(dst)
+
+
+# ---------- 安装清单 ----------
+_MANIFEST_SEP = "--- files ---"
+
+
+def _read_manifest(dst):
+    """读 install.info: 返回 (meta dict, [相对路径...])。读不到就给空。"""
+    meta, files = {}, []
+    try:
+        with io.open(os.path.join(dst, MARK_NAME), "r", encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return meta, files
+    in_files = False
+    for line in lines:
+        if line.strip() == _MANIFEST_SEP:
+            in_files = True
+            continue
+        if in_files:
+            if line.strip():
+                files.append(line)
+        elif "=" in line:
+            k, v = line.split("=", 1)
+            meta[k.strip()] = v.strip()
+    return meta, files
+
+
+def _write_manifest(dst, rels, extra=None):
+    """把安装内容写成清单 —— 卸载时按这份清单逐条删, 既不漏也不多。"""
+    extra = extra or {}
+    total = 0
+    for rel in rels:
+        try:
+            total += os.path.getsize(os.path.join(dst, rel))
+        except OSError:
+            pass
+    lines = ["path=%s" % dst,
+             "version=%s" % APP_VER,
+             "install_date=%s" % time.strftime("%Y-%m-%d %H:%M:%S"),
+             "file_count=%d" % len(rels),
+             "total_bytes=%d" % total]
+    for k, v in extra.items():
+        if v:
+            lines.append("%s=%s" % (k, v))
+    lines.append(_MANIFEST_SEP)
+    lines.extend(rels)
+    try:
+        with io.open(os.path.join(dst, MARK_NAME), "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        return True
+    except OSError:
+        return False
+
+
+def _reg_set(sub, name, value):
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, sub, 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, name, 0, winreg.REG_SZ, value)
+
+
+def _reg_set_dword(sub, name, value):
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, sub, 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, name, 0, winreg.REG_DWORD, int(value))
+
+
+def _reg_get(sub, name=""):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as k:
+            return winreg.QueryValueEx(k, name)[0]
+    except OSError:
+        return None
+
+
+def _reg_del_value(sub, name=""):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub, 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, name)
+    except OSError:
+        pass
+
+
+def _reg_del_tree(sub):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub, 0, winreg.KEY_READ) as k:
+            while True:
+                try:
+                    child = winreg.EnumKey(k, 0)
+                except OSError:
+                    break
+                _reg_del_tree(sub + "\\" + child)
+    except OSError:
+        return
+    try:
+        winreg.DeleteKey(winreg.HKEY_CURRENT_USER, sub)
+    except OSError:
+        pass
+
+
+def _reg_key_exists(sub):
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub):
+            return True
+    except OSError:
+        return False
+
+
+def _refresh_shell():
+    try:
+        import ctypes
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+    except Exception:
+        pass
+
+
+# ---------- 盘符 / 默认安装位置 ----------
+def _fixed_drives():
+    """所有本地固定磁盘的盘符, 如 ['C:\\', 'D:\\', ...]。"""
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        k.GetLogicalDrives.restype = ctypes.c_uint
+        mask = k.GetLogicalDrives()
+        k.GetDriveTypeW.argtypes = [ctypes.c_wchar_p]
+        out = []
+        for i in range(26):
+            if mask & (1 << i):
+                root = "%s:\\" % chr(65 + i)
+                if k.GetDriveTypeW(root) == 3:          # DRIVE_FIXED
+                    out.append(root)
+        return out
+    except Exception:
+        return ["C:\\"]
+
+
+def _detected_old_install():
+    """本机旧版登记的安装目录(目录或清单还在才算), 没有就 None。"""
+    p = _reg_get(_SETTINGS, "InstallPath")
+    try:
+        if p and os.path.isdir(p) and (os.path.isfile(os.path.join(p, APP_EXE_NAME)) or
+                                       os.path.isfile(os.path.join(p, MARK_NAME))):
+            return p
+    except Exception:
+        pass
+    return None
+
+
+def _default_install_dir():
+    """优先沿用旧版安装位置; 没有旧版再按盘符给默认值。"""
+    old = _detected_old_install()
+    if old:
+        return old
+    drives = _fixed_drives()
+    have = {d[0].upper(): d for d in drives}
+    for letter in ("D", "E", "F", "G"):
+        if letter in have:
+            return os.path.join(have[letter], "Program Files", "APK-INFO-VIEWER")
+    for d in drives:
+        if d[0].upper() != "C":
+            return os.path.join(d, "Program Files", "APK-INFO-VIEWER")
+    return os.path.join("C:\\", "Program Files", "APK-INFO-VIEWER")
+
+
+def _install_dir():
+    """已安装则返回安装目录, 否则 None。"""
+    p = _reg_get(_SETTINGS, "InstallPath")
+    here = os.path.dirname(os.path.abspath(sys.executable))
+    try:
+        if p and os.path.isfile(os.path.join(p, APP_EXE_NAME)) and \
+                os.path.normcase(p) == os.path.normcase(here):
+            return p
+    except Exception:
+        pass
+    # 注册表被清掉时, 靠安装目录里的标记文件认自己
+    if os.path.isfile(os.path.join(here, MARK_NAME)) and os.path.isfile(os.path.join(here, APP_EXE_NAME)):
+        return here
+    return None
+
+
+def _installed_path():
+    """本机已装好的那份程序在哪 —— 不管当前跑的是安装包还是已安装的程序。
+
+    和 _install_dir() 的区别: 那个要求"当前 exe 就在安装目录里", 安装包不满足;
+    这个只看注册表登记的位置上有没有完整的程序。
+    """
+    p = _reg_get(_SETTINGS, "InstallPath")
+    try:
+        if p and os.path.isfile(os.path.join(p, APP_EXE_NAME)) and \
+                os.path.isdir(os.path.join(p, RUNTIME_DIR)):
+            return p
+    except Exception:
+        pass
+    return None
+
+
+# ---------- 安装 ----------
+def _probe_writable(path):
+    """能否在 path(含上级) 写东西 —— 用来判断要不要提权。"""
+    try:
+        os.makedirs(path, exist_ok=True)
+        probe = os.path.join(path, ".apksee_write_test")
+        with open(probe, "wb") as f:
+            f.write(b"x")
+        os.remove(probe)
+        return True
+    except Exception:
+        return False
+
+
+def _elevate_install(dst):
+    """以管理员身份重新运行自身做安装 (目标在 Program Files 时需要)。"""
+    import ctypes
+    from ctypes import wintypes
+
+    class SHELLEXECUTEINFOW(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("fMask", ctypes.c_ulong),
+                    ("hwnd", wintypes.HWND), ("lpVerb", wintypes.LPCWSTR),
+                    ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR),
+                    ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int),
+                    ("hInstApp", wintypes.HINSTANCE), ("lpIDList", ctypes.c_void_p),
+                    ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY),
+                    ("dwHotKey", wintypes.DWORD), ("hIcon", wintypes.HANDLE),
+                    ("hProcess", wintypes.HANDLE)]
+
+    sei = SHELLEXECUTEINFOW()
+    sei.cbSize = ctypes.sizeof(sei)
+    sei.fMask = 0x00000040                     # SEE_MASK_NOCLOSEPROCESS
+    sei.lpVerb = "runas"
+    sei.lpFile = sys.executable
+    sei.lpParameters = '--install-to "%s" --silent' % dst
+    sei.nShow = 1
+    try:
+        if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)):
+            return False                        # 用户点了"否"
+        if sei.hProcess:
+            ctypes.windll.kernel32.WaitForSingleObject(sei.hProcess, 180000)
+            ctypes.windll.kernel32.CloseHandle(sei.hProcess)
+        return os.path.isfile(os.path.join(dst, APP_EXE_NAME))
+    except Exception:
+        return False
+
+
+def _write_assoc(dst):
+    """登记 .apk / .1-.9 关联 + 右键菜单 + 控制面板卸载项, 全部写 HKCU。"""
+    app_exe = os.path.join(dst, APP_EXE_NAME)
+    uninst = os.path.join(dst, UNINST_NAME)
+    icon = '"%s",0' % app_exe
+    open_cmd = '"%s" "%%1"' % app_exe
+    classes = r"Software\Classes"
+    _reg_set(r"%s\%s" % (classes, PROGID), "", APP_NAME)
+    _reg_set(r"%s\%s\DefaultIcon" % (classes, PROGID), "", icon)
+    _reg_set(r"%s\%s\shell\open" % (classes, PROGID), "", _MENU_NAME)
+    _reg_set(r"%s\%s\shell\open\command" % (classes, PROGID), "", open_cmd)
+    # 右键第二项: 一键改名。open 是默认动词排在首位, RenameApp 紧随其后。
+    # 卸载时 _uninstall_registry() 会删掉整个 PROGID 键, 这里不用单独清理。
+    _reg_set(r"%s\%s\shell\RenameApp" % (classes, PROGID), "", _MENU_RENAME)
+    _reg_set(r"%s\%s\shell\RenameApp\command" % (classes, PROGID), "",
+             '"%s" --rename "%%1"' % app_exe)
+    _reg_del_tree(r"%s\%s\shell\ViewInfo" % (classes, PROGID))     # 旧版留下的重复动词
+    _reg_del_tree(r"%s\.apk\shell\ApkSee" % classes)
+    for ext in _EXTS:
+        sub = r"%s\%s" % (classes, ext)
+        cur = _reg_get(sub)
+        if cur and cur != PROGID:                                  # 覆盖前记下用户原来的默认程序
+            name = ext.lstrip(".")
+            if _reg_get(_BACKUPKEY, name) is None:
+                _reg_set(_BACKUPKEY, name, cur)
+        _reg_set(sub, "", PROGID)
+        _reg_set(sub + r"\DefaultIcon", "", icon)
+        _reg_set(sub + r"\OpenWithProgids", PROGID, "")
+    for i in range(1, 10):                                         # 早期版本留下的双扩展名键
+        _reg_del_tree(r"%s\.apk.%d" % (classes, i))
+    _reg_set(r"%s\AppUserModelId\%s" % (classes, _AUMID), "ApplicationName", APP_NAME)
+    _reg_set(r"%s\AppUserModelId\%s" % (classes, _AUMID), "IconUri", app_exe)
+    # 控制面板 -> 程序和功能
+    _reg_set(_UNINST_KEY, "DisplayName", APP_NAME)
+    _reg_set(_UNINST_KEY, "DisplayVersion", APP_VER)
+    _reg_set(_UNINST_KEY, "Publisher", PUBLISHER)
+    _reg_set(_UNINST_KEY, "DisplayIcon", icon)
+    _reg_set(_UNINST_KEY, "InstallLocation", dst)
+    _reg_set(_UNINST_KEY, "UninstallString", '"%s"' % uninst)
+    _reg_set(_UNINST_KEY, "QuietUninstallString", '"%s" --silent' % uninst)
+    _reg_set(_UNINST_KEY, "InstallDate", time.strftime("%Y%m%d"))
+    _reg_set_dword(_UNINST_KEY, "NoModify", 1)
+    _reg_set_dword(_UNINST_KEY, "NoRepair", 1)
+    try:
+        # 硬链接(主程序与 uninstall.exe 是同一份文件)只能算一次, 否则体积翻倍
+        seen, total = set(), 0
+        for dirpath, _dirnames, filenames in os.walk(dst):
+            for name in filenames:
+                p = os.path.join(dirpath, name)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                key = (st.st_dev, st.st_ino)
+                if key in seen:
+                    continue
+                seen.add(key)
+                total += st.st_size
+        _reg_set_dword(_UNINST_KEY, "EstimatedSize", max(1, total // 1024))
+    except OSError:
+        pass
+
+
+def _preinstall_uninstall_old(dst):
+    """覆盖安装前, 就在安装包进程里把旧版按清单卸干净, 再装新版。
+
+    为什么不去跑旧目录里的 uninstall.exe --silent:
+      卸载器删不掉自己(Windows 不允许进程删自己), 它会 spawn 一个外部 cmd,
+      在 2~24 秒内反复 rmdir /s 旧目录。我们随后铺进去的新文件恰好落在同一批
+      路径上, 那个残留 cmd 会把新文件一起删掉 —— 这就是"误伤"。
+      安装包自己运行在 %TEMP%\\_MEI 里, 不占用旧目录的任何文件, 所以直接按
+      旧清单删即可, 完全不需要延迟清理。
+
+    安全约束与卸载器一致: 只删旧清单里的文件; 用户塞进去的东西一个不动;
+    目录空了才删目录; 只认清单不认目录名, 避免误删 _internal 里的外来文件。
+    """
+    dst = os.path.abspath(dst)
+    targets = [dst]
+    old_path = _reg_get(_SETTINGS, "InstallPath")
+    if old_path:
+        op = os.path.abspath(old_path)
+        if os.path.normcase(op) not in {os.path.normcase(t) for t in targets}:
+            targets.append(op)                      # 上次装在别的目录, 也一起收掉
+
+    here = os.path.normcase(os.path.abspath(sys.executable))
+    had_old = bool(old_path)
+    for t in targets:
+        if not os.path.isdir(t):
+            continue
+        if _app_in_use(t) and not _close_running_app(t):
+            return False, ("旧版本正在运行且无法自动关闭。\n\n"
+                           "请先关掉 APK INFO VIEWER 的窗口，再重新安装。")
+        meta, rels = _read_manifest(t)
+        if rels or os.path.isfile(os.path.join(t, APP_EXE_NAME)):
+            had_old = True
+        if not rels:
+            own, _foreign = _partition_dir(t)
+            rels = [os.path.relpath(p, t) for p in own]
+        rels_set = {r.lower().replace("/", "\\") for r in rels}
+        for rel in rels:
+            p = os.path.join(t, rel)
+            if os.path.normcase(os.path.abspath(p)) == here or not os.path.exists(p):
+                continue
+            try:
+                if os.path.isdir(p):
+                    own_in, foreign_in = _split_tree(p, t, rels_set)
+                    if not foreign_in:
+                        shutil.rmtree(p, ignore_errors=True)
+                    else:
+                        for f in own_in:            # 混了别人的文件 -> 只点名删自家的
+                            try:
+                                os.remove(f)
+                            except OSError:
+                                pass
+                else:
+                    os.remove(p)
+            except OSError:
+                pass
+        for key in ("shortcut_desktop", "shortcut_startmenu"):
+            p = meta.get(key) or ""
+            if p and os.path.isfile(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        try:
+            if not os.listdir(t):
+                os.rmdir(t)
+        except OSError:
+            pass
+
+    # 旧卸载项 / 右键菜单 / .apk 关联一次清掉, 并还原旧版接管前的默认程序;
+    # 紧接着的 install_to() 会重新登记, 备份链不会断。
+    # 全新安装(没有旧登记)时不要动注册表, 免得把很久以前的备份翻出来。
+    if had_old:
+        _uninstall_registry()
+    _diag("preinstall.old_removed targets=%d had_old=%s" % (len(targets), had_old))
+    return True, None
+
+
+def install_to(dst):
+    """把打包内容铺到 dst 并登记, 返回 (ok, 说明)。不处理提权, 由 _do_install 负责。
+
+    安装 = 把"解压后"的文件原样铺开(目录版), 运行时不再往临时目录解压。
+    覆盖安装先用 _preinstall_uninstall_old() 精确卸掉旧版, 再只铺本程序的文件;
+    目录里若有别人的文件, 一个都不动(也不因此拒绝安装)。
+    """
+    dst = os.path.abspath(dst)
+    src_root = os.path.abspath(_bundle_dir())
+    app_exe = os.path.join(dst, APP_EXE_NAME)
+    uninst = os.path.join(dst, UNINST_NAME)
+    if not _probe_writable(dst):
+        return False, "ELEVATE"
+
+    same_dir = os.path.normcase(src_root) == os.path.normcase(dst)
+    if not same_dir:
+        ok, msg = _preinstall_uninstall_old(dst)
+        if not ok:
+            return False, msg
+
+    files = _bundle_files()
+    if not files:
+        return False, "打包内容为空, 无法安装。"
+
+    if same_dir:
+        # 已经在安装目录里跑: 文件就是目标文件, 不删不复制, 只补登记。
+        # 必须过滤 —— 否则用户放在这个目录里的东西会被写进清单, 卸载时被误删。
+        rels = [rel for rel, _full in files if _is_own_rel(rel)]
+    else:
+        # 旧文件已由 _preinstall_uninstall_old() 按清单精确删过, 这里只补清顶层残留文件。
+        # 绝不能对 _internal 这类目录整棵 rmtree: 里面可能有用户自己放的东西。
+        # 新文件直接覆盖同名路径即可, 外来文件原样留着。
+        own, _foreign = _partition_dir(dst)
+        for p in own:
+            if os.path.isdir(p):
+                continue
+            if os.path.normcase(os.path.abspath(p)) == os.path.normcase(src_root):
+                continue
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+        for rel, full in files:
+            target = os.path.join(dst, rel)
+            parent = os.path.dirname(target)
+            if parent:
+                try:
+                    os.makedirs(parent, exist_ok=True)
+                except OSError as e:
+                    return False, "创建目录失败:\n%s\n%s" % (parent, e)
+            try:
+                shutil.copy2(full, target)
+            except OSError as e:
+                return False, "复制文件失败:\n%s\n%s" % (rel, e)
+        rels = [rel for rel, _full in files]
+
+    # 卸载程序: 优先硬链接(同一份文件, 不额外占空间), 不支持再复制
+    try:
+        if os.path.exists(uninst) and not same_dir:
+            os.remove(uninst)
+        if not os.path.exists(uninst):
+            try:
+                os.link(app_exe, uninst)
+            except OSError:
+                shutil.copy2(app_exe, uninst)
+    except OSError as e:
+        return False, "创建卸载程序失败:\n%s" % e
+    if UNINST_NAME not in rels:
+        rels.append(UNINST_NAME)
+    if MARK_NAME not in rels:
+        rels.append(MARK_NAME)
+
+    # 桌面 + 开始菜单
+    desk_lnk, menu_lnk = _shortcut_paths()
+    made = _make_shortcuts(dst)
+    if not _write_manifest(dst, rels, {"shortcut_desktop": desk_lnk if desk_lnk in made else "",
+                                       "shortcut_startmenu": menu_lnk if menu_lnk in made else ""}):
+        return False, "写入安装清单失败, 请检查目录权限。"
+
+    old = _reg_get(_SETTINGS, "InstallPath")
+    try:
+        _write_assoc(dst)
+    except OSError as e:
+        return False, "写注册表失败:\n%s" % e
+    _reg_set(_SETTINGS, "InstallPath", dst)
+
+    # 换目录安装: 旧目录里只删本程序自己的文件, 别人的东西原样留着
+    if old and os.path.normcase(old) != os.path.normcase(dst) and os.path.isdir(old):
+        _old_own, _old_foreign = _partition_dir(old)
+        for p in _old_foreign:
+            _diag("install.keep_foreign old_dir=%r" % p)
+        _remove_owned(_old_own)
+        if not _old_foreign:
+            try:
+                os.rmdir(old)
+            except OSError:
+                pass
+    _refresh_shell()
+    return True, dst
+
+
+def _do_install(dst):
+    """安装(必要时提权), 返回 (ok, message)。"""
+    dst = os.path.abspath(dst)
+    if _probe_writable(dst):
+        return install_to(dst)
+    if _elevate_install(dst):
+        try:
+            _reg_set(_SETTINGS, "InstallPath", dst)
+        except OSError:
+            pass
+        return True, dst
+    return False, ("没有权限写入:\n%s\n\n请换一个目录, 例如 D:\\Program Files\\APK-INFO-VIEWER。"
+                   % dst)
+
+
+# ---------- 卸载 ----------
+def _uninstall_registry():
+    """移除关联(把用户原来的默认程序还原回去)、右键菜单、控制面板项。"""
+    classes = r"Software\Classes"
+    _reg_del_tree(r"%s\%s" % (classes, PROGID))
+    for ext in _EXTS:
+        sub = r"%s\%s" % (classes, ext)
+        if not _reg_key_exists(sub):
+            continue
+        name = ext.lstrip(".")
+        bak = _reg_get(_BACKUPKEY, name)
+        if bak:
+            _reg_set(sub, "", bak)                 # 还原成本程序接管之前的那个
+        elif _reg_get(sub) == PROGID:
+            _reg_del_value(sub, "")
+        _reg_del_value(sub + r"\OpenWithProgids", PROGID)
+        if (_reg_get(sub + r"\DefaultIcon") or "").lower().find("apk-info-viewer") >= 0:
+            _reg_del_tree(sub + r"\DefaultIcon")
+    _reg_del_tree(r"%s\AppUserModelId\%s" % (classes, _AUMID))
+    _reg_del_tree(_UNINST_KEY)
+    _reg_del_tree(_SETTINGS)                       # 含 InstallPath 与备份
+    _refresh_shell()
+
+
+def _schedule_reboot_delete(paths):
+    """把删不掉的文件/目录登记为"下次启动时删除"(系统级标准做法)。"""
+    try:
+        import ctypes
+        for p in paths:
+            if os.path.exists(p):
+                ctypes.windll.kernel32.MoveFileExW(ctypes.c_wchar_p(p), None, 0x4)
+    except Exception:
+        pass
+
+
+def _spawn_dir_removal(dst, files=(), dirs=(), rounds=12, delay=2):
+    """等本进程退出后, 删掉这几个自己残留的文件/目录, 最后尝试删空目录。
+
+    目录版运行时, 卸载器自己就加载着 _internal 里的 DLL, 这些文件在进程活着时
+    无论如何删不掉, 必须等它退出 —— 所以只能交给外部进程。
+
+    两处踩过的坑:
+    1) 直接 Popen 出来的 cmd 属于本进程的作业/进程组, 父进程一退就被连带结束
+       (日志里 "spawned 成功" 但文件一个没删, 就是这个原因)。交给 shell 启动的
+       进程与我们的进程树无关, 能活下来 —— 所以走 ShellExecuteW。
+    2) 别落地写 .bat。打包环境里那一步会莫名失败(日志 cleanup.bat_write_failed
+       FileNotFoundError(2), 落盘文件 0 字节, 解释器里同样的代码却正常)。改成
+       把命令串直接交给 cmd /c, 少一个会出错的环节。
+
+    安全约束: files 只逐个 del(点名删), dirs 里的每个目录在调用前都已校验过
+    "里面所有文件都在安装清单里", 所以对它们用 rmdir /s 是安全的;
+    末尾的 rmdir 不带 /s —— 目录非空时只会失败, 不会误删。
+    """
+    dst = os.path.abspath(dst)
+    files = [os.path.abspath(p) for p in files if p]
+    dirs = [os.path.abspath(p) for p in dirs if p]
+
+    def _pings(n):
+        return "ping -n " + str(max(2, int(n))) + " 127.0.0.1 >nul"
+
+    # head: 点名删残留文件; tail: 收拾自家目录, 最后再试一次"删空目录"
+    head, tail = [], []
+    if files:
+        head.append('del /f /q ' + " ".join('"' + f + '"' for f in files) + ' >nul 2>nul')
+    for d in dirs:
+        tail.append('rmdir /s /q "' + d + '" >nul 2>nul')
+    tail.append('rmdir "' + dst + '" >nul 2>nul')
+
+    def _assemble(head_rounds):
+        seq = [_pings(3)]
+        for i in range(max(1, int(rounds))):
+            if i:
+                seq.append(_pings(delay))
+            if i < head_rounds:                     # 头几轮连点名删一起重试
+                seq.extend(head)
+            seq.extend(tail)
+        return " & ".join(seq)
+
+    # cmd 命令行上限 8191, 留点余量。混合目录那种情况(既留着目录又要点名删里面
+    # 二十来个被占用的 DLL)最容易把命令行撑爆, 所以逐级减少"点名删"的重试轮数,
+    # 而不是一刀切把它砍掉 —— 砍掉就真的一个都删不掉了。
+    cmd = ""
+    for _hr in (4, 3, 2, 1):
+        cmd = _assemble(_hr)
+        if len(cmd) <= 6500:
+            break
+    else:
+        _diag("cleanup.cmd_tight len=%d files=%d" % (len(cmd), len(files)))
+
+    def _fire(command):
+        try:
+            # SW_HIDE(0) 不弹黑框; 由 shell 启动, 它的父进程是 explorer, 不是我们。
+            # 第 5 个参数是指定工作目录 —— 必须给, 否则会继承 CWD(可能正是安装
+            # 目录), 那条路径会一直被占着, rmdir 永远失败。
+            r = ctypes.windll.shell32.ShellExecuteW(
+                None, "open", "cmd.exe", '/c "' + command + '"',
+                os.environ.get("TEMP") or os.environ.get("TMP") or "C:\\Windows\\Temp", 0)
+            _diag("cleanup.shellexec r=%s len=%d" % (r, len(command)))
+            return r > 32
+        except Exception as e:
+            _diag("cleanup.shellexec_error %r" % e)
+            return False
+
+    if len(cmd) <= 7500 and _fire(cmd):
+        _diag("cleanup.ok dst=%r files=%d dirs=%d len=%d" % (dst, len(files), len(dirs), len(cmd)))
+        time.sleep(0.6)                                 # 让它先跑起来再退出
+        return True
+
+    # 太长或 shell 启动失败: 把点名删拆成几批, 每批一条短命令, 最后一轮只删目录
+    chunks = [files[i:i + 8] for i in range(0, len(files), 8)] or [[]]
+    ok = False
+    for ci, ch in enumerate(chunks):
+        part = []
+        if ch:
+            part.append('del /f /q ' + " ".join('"' + f + '"' for f in ch) + ' >nul 2>nul')
+        if ci == len(chunks) - 1:
+            part.extend(tail * 1)
+        part_cmd = " & ".join([_pings(3)] + part)
+        if len(part_cmd) <= 7500 and _fire(part_cmd):
+            ok = True
+    if ok:
+        _diag("cleanup.chunked parts=%d files=%d dirs=%d" % (len(chunks), len(files), len(dirs)))
+        time.sleep(0.6)
+        return True
+
+    # 最后的退路: 直接 Popen 试一次(可能会被父进程退出连带杀掉, 但聊胜于无)
+    try:
+        p = subprocess.Popen('cmd.exe /c "' + _assemble(1) + '"', creationflags=0x08000000,
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL,
+                             cwd=os.environ.get("TEMP") or tempfile.gettempdir())
+        _diag("cleanup.fallback_popen pid=%s" % getattr(p, "pid", "?"))
+        try:
+            p.wait(timeout=1.2)
+        except subprocess.TimeoutExpired:
+            pass
+        return True
+    except Exception as e:
+        _diag("cleanup.popen_failed %r" % e)
+        return False
+
+
+# 卸载界面要先把"已完成"提示走完(那时进程还不能死), 所以把自删动作推迟到窗口关闭之后
+_CLEANUP = {"dst": None, "files": [], "dirs": []}
+
+
+def _defer_cleanup(dst, files=(), dirs=()):
+    _CLEANUP["dst"] = dst
+    _CLEANUP["files"] = [p for p in files if p]
+    _CLEANUP["dirs"] = [p for p in dirs if p]
+
+
+def _run_deferred_cleanup():
+    dst = _CLEANUP.get("dst")
+    files = list(_CLEANUP.get("files") or [])
+    dirs = list(_CLEANUP.get("dirs") or [])
+    if not dst:
+        return
+    _CLEANUP["dst"], _CLEANUP["files"], _CLEANUP["dirs"] = None, [], []
+    if not _spawn_dir_removal(dst, files=files, dirs=dirs):
+        _schedule_reboot_delete(files + dirs + [dst])
+
+
+def uninstall_all(dst, silent=False, gui=False, on_file=None):
+    """卸载: 按安装清单逐条删除, 再清快捷方式与注册表。返回 (ok, 说明)。
+
+    安全约束: 只删清单里属于本程序的文件, 别人的文件一个不动。
+    删完目录空 -> 连目录一起删; 还剩下别人的东西 -> 目录和它们原样保留。
+    on_file(相对路径, 已删数, 总数) 用于界面滚动显示"正在删除 xxx"。
+    """
+    dst = os.path.abspath(dst or "")
+    _diag("uninstall.enter dst=%r exists=%s gui=%s" % (dst, os.path.isdir(dst), gui))
+    if not dst or not os.path.isdir(dst):
+        _uninstall_registry()
+        return True, "程序文件已不存在，已清理关联与卸载项。"
+
+    # 1) 主程序还开着就先关掉(WP_CLOSE, 不行再 Terminate)
+    if _app_in_use(dst):
+        _diag("uninstall.close_running")
+        if not _close_running_app(dst):
+            return False, ("APK INFO VIEWER 正在运行，自动关闭没有成功。\n\n"
+                           "请手动关掉它的窗口后再试。")
+
+    # 2) 按清单逐条删
+    meta, rels = _read_manifest(dst)
+    if not rels:                                   # 旧版没有清单, 按白名单兜底
+        own, _f = _partition_dir(dst)
+        rels = [os.path.relpath(p, dst) for p in own]
+    rels = ([r for r in rels if os.path.basename(r).lower() != MARK_NAME.lower()] +
+            ([MARK_NAME] if any(os.path.basename(r).lower() == MARK_NAME.lower()
+                                for r in rels) else []))
+
+    here = os.path.normcase(os.path.abspath(sys.executable))
+    total = len(rels)
+    gone, failed, skipped = [], [], []
+    for i, rel in enumerate(rels):
+        p = os.path.join(dst, rel)
+        if os.path.exists(p):
+            if os.path.normcase(os.path.abspath(p)) == here:
+                skipped.append(p)                  # 正在跑的卸载器自己, 关窗后再删
+            else:
+                try:
+                    if os.path.isdir(p):
+                        # ignore_errors=True: 能删的先删, 被占用的留下交给收尾阶段。
+                        # 用 False 的话, 第一个被占用的文件就会让整个目录的删除
+                        # 中途放弃, 目录里明明能删的几百个文件也一起留下了。
+                        shutil.rmtree(p, ignore_errors=True)
+                        (failed if os.path.exists(p) else gone).append(p)
+                    else:
+                        os.remove(p)
+                        gone.append(p)
+                except OSError:
+                    failed.append(p)
+        if on_file:
+            on_file(rel, i + 1, total)
+
+    # 3) 快捷方式(桌面 + 开始菜单)
+    for key in ("shortcut_desktop", "shortcut_startmenu"):
+        p = meta.get(key) or ""
+        if p and os.path.isfile(p):
+            try:
+                os.remove(p)
+                gone.append(p)
+            except OSError:
+                failed.append(p)
+    if not meta:                                   # 清单丢了, 把标准位置也扫一遍
+        for p in _shortcut_paths():
+            if p and os.path.isfile(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+
+    # 4) 清单之外可能还有自家残片(旧版本遗留), 按白名单补一遍。
+    #    这里只处理顶层文件: 目录一律留给第 5 步, 因为那边会先核对
+    #    "目录里每个文件都在安装清单里"才敢整棵删 —— 万一用户往 _internal
+    #    里放过东西, 在这儿整棵 rmtree 就误删了。
+    for p in _partition_dir(dst)[0]:
+        if os.path.isdir(p):
+            continue
+        if os.path.normcase(os.path.abspath(p)) == here:
+            if p not in skipped:
+                skipped.append(p)
+            continue
+        try:
+            os.remove(p)
+        except OSError:
+            if p not in failed:
+                failed.append(p)
+
+    _uninstall_registry()
+    _diag("uninstall.removed gone=%d failed=%r skipped=%r" % (len(gone), failed, skipped))
+
+    # 5) 收尾: 空了删目录; 非空则区分"自己的(被进程占着)"和"别人的"
+    try:
+        left = os.listdir(dst)
+    except OSError:
+        left = []
+    if not left:
+        try:
+            os.rmdir(dst)
+        except OSError:
+            pass
+        return True, "已卸载。\n\n程序文件、桌面与开始菜单快捷方式、.apk 关联都已移除，安装目录也一并删除。"
+
+    rels_set = {r.lower() for r in rels}
+    strangers, ours_files, ours_dirs = [], [], []
+    for n in left:
+        p = os.path.join(dst, n)
+        if not _is_own_rel(n):
+            strangers.append(n)
+        elif os.path.isdir(p):
+            # 整个目录敢不敢一起删: 里面每个文件都得在清单里
+            own_in, foreign_in = _split_tree(p, dst, rels_set)
+            if rels_set and not foreign_in:
+                ours_dirs.append(p)          # 整棵都是自家的, 交给 rmdir /s 一起收
+            else:
+                # 混了别人的东西 -> 目录留着, 但里面自家的文件仍点名删掉,
+                # 免得留下二三十个被占用的 DLL 在别人的目录里当垃圾
+                strangers.append(n)
+                ours_files.extend(own_in)
+                if foreign_in:
+                    _diag("uninstall.dir_kept %r foreign=%d own=%d"
+                          % (n, len(foreign_in), len(own_in)))
+        else:
+            ours_files.append(p)
+
+    if ours_files or ours_dirs:
+        _defer_cleanup(dst, files=ours_files, dirs=ours_dirs)
+
+    if strangers:
+        shown = "\n".join("  " + n for n in strangers[:8])
+        more = "" if len(strangers) <= 8 else "\n  … 还有 %d 项" % (len(strangers) - 8)
+        return True, ("已卸载。\n\n本程序的文件、快捷方式、.apk 关联都已移除。\n\n"
+                      "安装目录里还有不属于本程序的内容，目录和它们都原样保留：\n\n"
+                      "%s%s\n\n目录：%s" % (shown, more, dst))
+
+    return True, ("已卸载。\n\n程序文件、快捷方式、.apk 关联都已移除。\n\n"
+                  "安装目录里还剩几个正在被占用的文件（本卸载程序自身要等窗口关闭后才能退出），\n"
+                  "关闭本窗口后会自动删除；万一没删掉，重启电脑即消失。\n\n"
+                  "在目录清空之前，请不要运行里面的程序。\n\n目录：%s" % dst)
+
+
+# ---------- 界面 ----------
+def _center(win, w, h):
+    try:
+        sw = win.winfo_screenwidth()
+        sh = win.winfo_screenheight()
+        win.geometry("%dx%d+%d+%d" % (w, h, max(0, (sw - w) // 2), max(0, (sh - h) // 3)))
+    except Exception:
+        pass
+
+
+def _ui_font():
+    return ("Microsoft YaHei UI", 9)
+
+
+def _set_icon(win):
+    try:
+        p = os.path.join(_res_base(), "assets", "app.ico")
+        if os.path.isfile(p):
+            win.iconbitmap(p)
+    except Exception:
+        pass
+
+
+def _installer_ui():
+    """安装界面。返回安装目录; 用户取消返回 None。"""
+    root = tk.Tk()
+    root.title("安装 %s %s" % (APP_NAME, APP_VER))
+    root.resizable(False, False)
+    _set_icon(root)
+    _center(root, 580, 360)
+
+    bg = "#f7f4ee"
+    root.configure(bg=bg)
+    pad = {"padx": 22}
+
+    tk.Label(root, text=APP_NAME, bg=bg, fg="#2b2119",
+             font=("Microsoft YaHei UI", 14, "bold")).pack(anchor="w", pady=(18, 2), **pad)
+    tk.Label(root, text="版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK"
+             % APP_VER, bg=bg, fg="#7a6a56", font=_ui_font()).pack(anchor="w", **pad)
+
+    tk.Label(root, text="安装位置（可直接修改路径，例如把 C 改成 D 就能装到别的盘）：",
+             bg=bg, fg="#3a2f24", font=_ui_font()).pack(anchor="w", pady=(16, 6), **pad)
+
+    row = tk.Frame(root, bg=bg)
+    row.pack(fill="x", **pad)
+    old_detected = _detected_old_install()
+    var = tk.StringVar(value=old_detected or _default_install_dir())
+    ent = tk.Entry(row, textvariable=var, font=("Consolas", 10), relief="solid", bd=1,
+                   bg="#ffffff", fg="#241c14")
+    ent.pack(side="left", fill="x", expand=True, ipady=5)
+
+    def browse():
+        from tkinter import filedialog
+        cur = var.get().strip() or _default_install_dir()
+        d = filedialog.askdirectory(parent=root, title="选择安装位置",
+                                    initialdir=cur if os.path.isdir(cur) else "C:\\")
+        if d:
+            var.set(os.path.normpath(d))
+
+    tk.Button(row, text="浏览…", command=browse, font=_ui_font(), relief="solid", bd=1,
+              bg="#eee7db", activebackground="#e2d8c8", padx=10).pack(side="left", padx=(8, 0))
+
+    real = tk.Label(root, text="", bg=bg, fg="#c4712b", font=_ui_font())
+    real.pack(anchor="w", pady=(6, 0), **pad)
+
+    def refresh_real(*_a):
+        try:
+            real.config(text="实际安装到：%s" % _resolve_dst(var.get()))
+        except Exception:
+            pass
+
+    var.trace_add("write", refresh_real)
+    refresh_real()
+
+    if old_detected:
+        tk.Label(root, text="已检测到旧版安装位置，已自动填入；直接点「安装」即可覆盖升级。"
+                 "旧版文件会先按清单卸载，目录里其它文件不受影响。",
+                 bg=bg, fg="#1f7a4d", font=("Microsoft YaHei UI", 8), wraplength=530,
+                 justify="left").pack(anchor="w", pady=(2, 0), **pad)
+
+    tk.Label(root, text="目录不存在会自动创建；覆盖安装只会替换本程序的文件，"
+                        "目录里其它文件一概不碰。\n"
+                        "同时创建桌面快捷方式与开始菜单程序项，"
+                        "并登记 .apk（含 app.apk.1 等）的双击关联与右键菜单。",
+             bg=bg, fg="#7a6a56", font=("Microsoft YaHei UI", 8), wraplength=530,
+             justify="left").pack(anchor="w", pady=(8, 0), **pad)
+
+    status = tk.Label(root, text="", bg=bg, fg="#c4712b", font=_ui_font())
+    status.pack(anchor="w", pady=(8, 0), **pad)
+
+    btns = tk.Frame(root, bg=bg)
+    btns.pack(side="bottom", fill="x", pady=(0, 16), **pad)
+    result = {"dir": None}
+
+    def do_install():
+        raw = os.path.expandvars(var.get().strip().strip('"'))
+        if not raw:
+            status.config(text="请填写安装位置")
+            return
+        if not os.path.isabs(raw):
+            status.config(text="请填写完整路径，例如 D:\\Program Files")
+            return
+        dst = _resolve_dst(raw)
+        go.config(state="disabled", text="正在安装…")
+        status.config(text="正在写出文件、创建快捷方式并登记关联，请稍候…")
+        root.update_idletasks()
+        ok, msg = _do_install(dst)
+        if ok:
+            result["dir"] = dst
+            status.config(text="安装完成")
+            root.after(220, root.destroy)
+        else:
+            from tkinter import messagebox
+            go.config(state="normal", text="安装")
+            status.config(text="")
+            messagebox.showerror("安装失败", msg, parent=root)
+
+    quitb = tk.Button(btns, text="退出", command=root.destroy, font=_ui_font(), width=10,
+                      relief="solid", bd=1, bg="#eee7db", activebackground="#e2d8c8")
+    quitb.pack(side="right")
+    go = tk.Button(btns, text="安装", command=do_install, font=("Microsoft YaHei UI", 9, "bold"),
+                   width=12, relief="solid", bd=1, bg="#c4712b", fg="#ffffff",
+                   activebackground="#a95d1e", activeforeground="#ffffff")
+    go.pack(side="right", padx=(0, 8))
+
+    ent.focus_set()
+    ent.icursor("end")
+    root.bind("<Return>", lambda e: do_install())
+    root.mainloop()
+    try:
+        root.destroy()
+    except Exception:
+        pass
+    return result["dir"]
+
+
+def _uninstaller_ui(dst):
+    """卸载界面。删除过程逐条滚动显示, 让用户看得见删了什么。"""
+    from tkinter import messagebox
+
+    meta, rels = _read_manifest(dst)
+    if not rels:
+        _own, _f = _partition_dir(dst)
+        rels = [os.path.relpath(p, dst) for p in _own]
+    total = len(rels)
+
+    root = tk.Tk()
+    root.title("卸载 %s %s" % (APP_NAME, APP_VER))
+    root.resizable(False, False)
+    _set_icon(root)
+    _center(root, 700, 440)
+    bg = "#f7f4ee"
+    root.configure(bg=bg)
+    pad = {"padx": 22}
+
+    tk.Label(root, text="卸载 %s" % APP_NAME, bg=bg, fg="#2b2119",
+             font=("Microsoft YaHei UI", 14, "bold")).pack(anchor="w", pady=(16, 4), **pad)
+    tk.Label(root, text="安装位置：%s" % dst, bg=bg, fg="#3a2f24",
+             font=_ui_font()).pack(anchor="w", **pad)
+    tk.Label(root, text="将删除 %d 个属于本程序的文件；目录里其它文件一概不动。" % total,
+             bg=bg, fg="#3a2f24", font=_ui_font()).pack(anchor="w", pady=(8, 4), **pad)
+
+    box = tk.Text(root, height=11, font=("Consolas", 9), relief="solid", bd=1,
+                  bg="#ffffff", fg="#3a2f24", wrap="none")
+    box.pack(fill="both", expand=True, **pad)
+    box.insert("1.0", "点「卸载」开始。")
+    box.configure(state="disabled")
+
+    tk.Label(root, text="同时移除桌面与开始菜单的快捷方式、解除 .apk 关联"
+                        "（你原来的默认打开方式会还原）。",
+             bg=bg, fg="#7a6a56", font=("Microsoft YaHei UI", 8)).pack(anchor="w", **pad, pady=(6, 0))
+
+    status = tk.Label(root, text="", bg=bg, fg="#c4712b", font=_ui_font())
+    status.pack(anchor="w", **pad, pady=(4, 0))
+    btns = tk.Frame(root, bg=bg)
+    btns.pack(side="bottom", fill="x", **pad, pady=(0, 14))
+    done = {"ok": False}
+    buf = []
+
+    def flush():
+        if not buf:
+            return
+        box.configure(state="normal")
+        box.insert("end", "\n".join(buf) + "\n")
+        box.see("end")
+        box.configure(state="disabled")
+        del buf[:]
+        root.update_idletasks()          # 先让界面真的画出来, 再往下走
+        time.sleep(0.010)                # 轻微节流, 滚动才看得清
+
+    def on_file(rel, i, tot):
+        buf.append("%4d/%d  %s" % (i, tot, rel))
+        if len(buf) >= 8 or i >= tot:
+            flush()
+        if i % 40 == 0:
+            status.config(text="正在删除… %d / %d" % (i, tot))
+
+    def do_uninstall():
+        # 主程序开着: 问一句, 同意就关掉再卸
+        if _app_in_use(dst):
+            if not messagebox.askyesno("APK INFO VIEWER 正在运行",
+                                       "APK INFO VIEWER 正在运行，是否关闭后卸载？",
+                                       parent=root):
+                return
+            status.config(text="正在关闭 APK INFO VIEWER…")
+            root.update_idletasks()
+        go.config(state="disabled")
+        quitb.config(state="disabled")
+        box.configure(state="normal")
+        box.delete("1.0", "end")
+        box.configure(state="disabled")
+        status.config(text="正在卸载…")
+        root.update_idletasks()
+
+        ok, msg = uninstall_all(dst, silent=True, gui=True, on_file=on_file)
+        flush()
+        done["ok"] = ok
+        if ok:
+            status.config(text="已卸载")
+            messagebox.showinfo("卸载完成", msg, parent=root)
+            root.destroy()
+        else:
+            go.config(state="normal")
+            quitb.config(state="normal")
+            status.config(text="")
+            messagebox.showerror("未卸载", msg, parent=root)
+
+    quitb = tk.Button(btns, text="取消", command=root.destroy, font=_ui_font(), width=10,
+                      relief="solid", bd=1, bg="#eee7db", activebackground="#e2d8c8")
+    quitb.pack(side="right")
+    go = tk.Button(btns, text="卸载", command=do_uninstall, font=("Microsoft YaHei UI", 9, "bold"),
+                   width=12, relief="solid", bd=1, bg="#c4712b", fg="#ffffff",
+                   activebackground="#a95d1e", activeforeground="#ffffff")
+    go.pack(side="right", padx=(0, 8))
+    root.mainloop()
+    try:
+        root.destroy()
+    except Exception:
+        pass
+    # 窗口已关、提示也已确认, 这时才安排自删 —— 本进程马上就要退出, 短等待才对得上
+    _run_deferred_cleanup()
+    return done["ok"]
+
+
+def _arg_value(argv, key):
+    for i, a in enumerate(argv):
+        if a == key and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith(key + "="):
+            return a.split("=", 1)[1]
+    return None
+
+
+def main():
+    ApkViewer().mainloop()
+
+
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
+    argv = sys.argv[1:]
+    flags = [a for a in argv if a.startswith("-")]
+    pos = [a for a in argv if not a.startswith("-")]
+    exe_name = os.path.basename(os.path.abspath(sys.executable)).lower()
+
+    # --- 右键菜单「一键改名」 ---
+    # 注册表命令: "<exe>" --rename "%1"; 成功静默(资源管理器里文件名会直接变),
+    # 失败才弹提示, 免得右键点一下老弹窗很烦。
+    if "--rename" in flags:
+        ok, msg = rename_by_app_cli(_arg_value(argv, "--rename"))
+        if not ok:
+            try:
+                messagebox.showerror("一键改名失败", msg)
+            except Exception:
+                pass
+        sys.exit(0 if ok else 1)
+
+    # --- 卸载 ---
+    if "--uninstall" in flags or exe_name == UNINST_NAME:
+        try:
+            # 双击卸载时本进程的工作目录就是安装目录, 会让那个目录一直"正在使用"删不掉
+            os.chdir(tempfile.gettempdir())
+        except OSError:
+            pass
+        dst = _install_dir() or _reg_get(_SETTINGS, "InstallPath") or \
+            os.path.dirname(os.path.abspath(sys.executable))
+        if "--silent" in flags:
+            ok, _msg = uninstall_all(dst, silent=True)
+            _run_deferred_cleanup()
+            sys.exit(0 if ok else 1)
+        _uninstaller_ui(dst)
+        sys.exit(0)
+
+    dst = _arg_value(argv, "--install-to")
+
+    # 双击 Setup.exe 永远走安装界面; 已装过则由 install_to() 先精确卸旧版再装新版。
+    # 不再有"检测到已安装就直接拉起旧程序"的分支。
+
+    # --- 安装 / 正常运行 ---
+    # 绿色版(_is_portable)跳过安装流程, 直接进查看器。
+    if _frozen() and not _is_portable() and not _install_dir():
+        if dst:                                       # 脚本或提权子进程的静默安装
+            ok, msg = install_to(_resolve_dst(dst))
+            sys.exit(0 if ok else 1)
+        dst = _installer_ui()
+        if not dst:
+            sys.exit(0)
+        subprocess.Popen([os.path.join(dst, APP_EXE_NAME)] + pos)
+        sys.exit(0)
+
+    path = pos[0] if pos and os.path.isfile(pos[0]) else None
+    # 绿色版不和已安装版共用单实例索引, 否则会用绿色版打开却跳到装好的那个窗口
+    if path and not _is_portable() and try_activate_existing(path):
+        time.sleep(0.5)
+        sys.exit(0)
+    v = ApkViewer(path)
+    v.mainloop()

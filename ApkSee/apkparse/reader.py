@@ -1,0 +1,558 @@
+from __future__ import annotations
+import base64, hashlib, io, os, re, zipfile
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+from . import packer
+from .arsc import ResourceTable
+from .axml import ANDROID_NS, Attrib, Element, parse_axml
+from .res import TYPE_INT_BOOLEAN
+from .sig import parse_certificate, parse_pkcs7_certs
+SIGNING_MAGIC=b"APK Sig Block 42"   # 规范固定 16 字节, 紧贴中央目录之前
+def human_size(n):
+    x=float(n)
+    for u in ("B","KB","MB","GB"):
+        if x<1024 or u=="GB": return f"{x:.0f} {u}" if u=="B" else f"{x:.2f} {u}"
+        x/=1024
+    return f"{n} B"
+def _attr(el,name,ns=ANDROID_NS):
+    for a in el.attrs:
+        if a.name==name and a.ns==ns: return a
+    return None
+@dataclass
+class ApkInfo:
+    path:str=""; file_size:int=0; sha256:str=""; package:str=""; app_name:str=""
+    app_name_default:str=""
+    version_name:str=""; version_code:str=""; min_sdk:Optional[int]=None; target_sdk:Optional[int]=None
+    max_sdk:Optional[int]=None; compile_sdk:str=""; build_version:str=""; permissions:List[str]=field(default_factory=list)
+    features:List[str]=field(default_factory=list); architectures:List[str]=field(default_factory=list)
+    launchable_activity:str=""; debuggable:Optional[bool]=None; allow_backup:Optional[bool]=None
+    icon_bytes:Optional[bytes]=None; icon_path:str=""; icon_kind:str=""; adaptive_icon:bool=False
+    sign_v1:bool=False; sign_v2:bool=False; sign_v3:bool=False; sign_v31:bool=False; sign_v4:bool=False
+    cert:Dict[str,str]=field(default_factory=dict); sdk_level_name:str=""; error:str=""
+    signing_consistency:Optional[dict]=None
+    md5:str=""; sha1:str=""
+    app_class:str=""
+    packers:List[dict]=field(default_factory=list)
+    fake_packers:List[str]=field(default_factory=list)
+    packer_hint:str=""
+    supports_screens:str=""; locale_list:str=""
+    app_names_all:List[list]=field(default_factory=list)
+    phase:str="full"
+    def signatures_summary(self):
+        p=[]
+        if self.sign_v1:p.append("v1 (JAR)")
+        if self.sign_v2:p.append("v2")
+        if self.sign_v3:p.append("v3")
+        if self.sign_v31:p.append("v3.1")
+        if self.sign_v4:p.append("v4 (.idsig)")
+        return ", ".join(p) if p else "未检测到签名 (unsigned)"
+    def to_text(self):
+        import datetime
+        L=["=" * 50, "  APK 信息报告 · APK INFO VIEWER", "=" * 50]
+        if self.path:L.append(f"文件路径      : {self.path}")
+        L.append(f"生成时间      : {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        if self.app_name:
+            L.append(f"应用名称      : {self.app_name}")
+            if self.app_name_default and self.app_name_default!=self.app_name:
+                L.append(f"应用名称(默认): {self.app_name_default}")
+        L.append(f"包名          : {self.package}"); L.append(f"版本名        : {self.version_name}")
+        L.append(f"版本号        : {self.version_code}")
+        L.append(f"minSdkVersion : {self.min_sdk if self.min_sdk is not None else '-'}")
+        L.append(f"targetSdk     : {self.target_sdk if self.target_sdk is not None else '-'}")
+        if self.max_sdk is not None:L.append(f"maxSdkVersion : {self.max_sdk}")
+        if self.sdk_level_name:L.append(f"SDK 版本      : {self.sdk_level_name}")
+        L.append(f"ABI 架构      : {', '.join(self.architectures) or '无'}")
+        if self.launchable_activity:L.append(f"启动 Activity : {self.launchable_activity}")
+        if self.app_class:L.append(f"入口 Application: {self.app_class}")
+        L.append(f"文件大小      : {human_size(self.file_size)}"); L.append(f"文件 SHA-256  : {self.sha256}")
+        if self.md5:L.append(f"文件 MD5      : {self.md5}")
+        if self.sha1:L.append(f"文件 SHA-1    : {self.sha1}")
+        if self.supports_screens:L.append(f"屏幕支持      : {self.supports_screens}")
+        if self.locale_list:L.append(f"语言清单      : {self.locale_list}")
+        if self.app_names_all:
+            L.append(f"应用名多语言  : {len(self.app_names_all)} 种")
+            for l,v in self.app_names_all[:12]:L.append(f"  - [{l}] {v}")
+            if len(self.app_names_all)>12:
+                L.append(f"  … 其余 {len(self.app_names_all)-12} 种见「查壳 / 清单」页")
+        if self.packers:
+            L.append("");L.append("查壳结果:")
+            for p in self.packers:
+                L.append(f"  - {p['vendor']} (置信度 {p['confidence']}, 分值 {p['score']}) — {', '.join(p['evidence'])}")
+            if self.fake_packers:
+                for f in self.fake_packers:L.append(f"  [!!] {f}")
+            L.append("  说明: 检测到加固 = 业务代码被壳保护, 静态信息仍完整但代码不可见")
+        elif self.packer_hint:
+            L.append("");L.append(f"查壳结果: 未识别厂商特征, 但 {self.packer_hint}")
+        elif not self.error:
+            L.append("");L.append("查壳结果: 未检测到已知加固/壳特征 (未加固或自定义壳)")
+        L.append(f"签名方案      : {self.signatures_summary()}")
+        if self.signing_consistency:
+            sc=self.signing_consistency
+            mark={"ok":"[OK]","mismatch":"[!!]","suspicious":"[!!]","single":"[--]","none":"[--]"}.get(sc.get("status",""),"")
+            tag={"ok":"各渠道证书一致","mismatch":"证书不一致, 疑似重签名/破解版","suspicious":"疑似破解版(重签名)",
+                 "single":"仅单一签名渠道","none":"未签名"}.get(sc.get("status",""),"")
+            L.append(f"签名一致性    : {mark} {tag} — {sc.get('detail','')}")
+        for k,cn in (("subject","证书主体"),("issuer","颁发者"),("serial","序列号"),("sig_alg","签名算法"),("not_before","生效时间"),("not_after","到期时间"),("cert_md5","证书 MD5"),("cert_sha1","证书 SHA-1"),("cert_sha256","证书 SHA-256")):
+            if self.cert.get(k):L.append(f"{cn:<13}: {self.cert[k]}")
+        if self.permissions:
+            L.append("");L.append(f"权限列表 ({len(self.permissions)}):")
+            for x in self.permissions:L.append(f"  - {x}")
+        return "\n".join(L)
+    def to_dict(self,include_icon_base64=False):
+        d={"path":self.path,"file_size":self.file_size,"sha256":self.sha256,"package":self.package,"app_name":self.app_name,
+        "app_name_default":self.app_name_default,"version_name":self.version_name,"version_code":self.version_code,"min_sdk":self.min_sdk,"target_sdk":self.target_sdk,
+        "max_sdk":self.max_sdk,"compile_sdk":self.compile_sdk,"build_version":self.build_version,"sdk_level_name":self.sdk_level_name,
+        "permissions":self.permissions,"features":self.features,"architectures":self.architectures,"launchable_activity":self.launchable_activity,
+        "debuggable":self.debuggable,"allow_backup":self.allow_backup,"icon_path":self.icon_path,"icon_kind":self.icon_kind,
+        "adaptive_icon":self.adaptive_icon,"signatures":self.signatures_summary(),"sign_v1":self.sign_v1,"sign_v2":self.sign_v2,
+        "sign_v3":self.sign_v3,"sign_v31":self.sign_v31,"sign_v4":self.sign_v4,
+        "signing_consistency":self.signing_consistency,
+        "md5":self.md5,"sha1":self.sha1,"app_class":self.app_class,
+        "packers":self.packers,"fake_packers":self.fake_packers,"packer_hint":self.packer_hint,
+        "supports_screens":self.supports_screens,"locale_list":self.locale_list,
+        "app_names_all":self.app_names_all,
+        "certificate":{k:v for k,v in self.cert.items() if k!="cert_der"},"error":self.error}
+        if include_icon_base64 and self.icon_bytes: d["icon_base64"]=base64.b64encode(self.icon_bytes).decode("ascii")
+        return d
+class ApkReader:
+    def __init__(self,path): self.path=path
+    def read(self):
+        return self._safe(True)
+    def read_quick(self):
+        return self._safe(False)
+    def _safe(self,full):
+        """兜底: 任何意料之外的解析异常都折叠成 info.error, 绝不向调用方抛出。
+        (畸形/加密/截断的 APK 只会得到一条错误信息, 不会打断 CLI 或子进程)"""
+        try:
+            return self._read(full)
+        except Exception as e:
+            info=ApkInfo(path=self.path); info.phase="full" if full else "quick"
+            info.error="解析失败: %s: %s"%(type(e).__name__,e)
+            try: info.file_size=os.path.getsize(self.path)
+            except OSError: pass
+            return info
+    def _read(self,full):
+        info=ApkInfo(path=self.path); info.phase="full" if full else "quick"
+        try:
+            zf=zipfile.ZipFile(self.path)
+        except (OSError,zipfile.BadZipFile):
+            info.error="文件不是有效的 APK (非 ZIP 容器)"; return info
+        try:
+            try: info.file_size=os.path.getsize(self.path)
+            except OSError: info.file_size=0
+            names=zf.namelist()
+            man=self._first(zf,"AndroidManifest.xml")
+            if man is None:
+                info.error=("AndroidManifest.xml 读取失败 (ZIP 条目损坏)"
+                            if "AndroidManifest.xml" in names else "APK 内缺少 AndroidManifest.xml")
+                return info
+            try:
+                doc=parse_axml(man)
+            except Exception as e:
+                info.error="AndroidManifest.xml 解析失败 (AXML): %s"%e; return info
+            root=doc.root
+            if root is None or root.tag!="manifest": info.error="AndroidManifest.xml 解析失败"; return info
+            icon_id=None; round_id=None; label_ref=None
+            if full:
+                try: info.sha256,info.md5,info.sha1,size=self._hashes()
+                except OSError as e: info.error="无法读取文件: %s"%e; return info
+                info.file_size=size
+                arsc=ResourceTable(); ab=self._first(zf,"resources.arsc")
+                if ab is not None:
+                    try: arsc.parse(ab)
+                    except Exception: arsc=ResourceTable()
+            else:
+                arsc=ResourceTable()
+            def res(a,prefer=None):
+                if a is None: return None
+                if a.resolved is not None: return a.resolved
+                if a.raw_value is not None: return a.raw_value
+                if full and a.resource_ref: return arsc.resolve_string(a.resource_ref,prefer)
+                return None
+            info.package=self._text(root,"package",ns="")
+            info.version_name=self._text(root,"versionName") or ""
+            info.version_code=self._coded(_attr(root,"versionCode"))
+            info.build_version=self._text(root,"platformBuildVersionName") or ""
+            pbc=self._text(root,"platformBuildVersionCode")
+            if pbc: info.compile_sdk=pbc
+            for us in doc.elements("uses-sdk"):
+                a=_attr(us,"minSdkVersion")
+                if a: info.min_sdk=a.as_int()
+                a=_attr(us,"targetSdkVersion")
+                if a: info.target_sdk=a.as_int()
+                a=_attr(us,"maxSdkVersion")
+                if a: info.max_sdk=a.as_int()
+            perms=[]
+            for tag in ("uses-permission","uses-permission-sdk-23"):
+                for el in doc.elements(tag):
+                    v=res(_attr(el,"name"))
+                    if v: perms.append(v)
+            info.permissions=sorted(set(perms))
+            feats=[]
+            for el in doc.elements("uses-feature"):
+                v=res(_attr(el,"name"))
+                if v: feats.append(v)
+            info.features=sorted(set(feats))
+            app_name=""; app_name_default=""
+            for app in doc.elements("application"):
+                lab=_attr(app,"label")
+                app_name=res(lab,"zh") or ""
+                app_name_default=res(lab) or ""
+                if lab is not None and lab.resource_ref: label_ref=lab.resource_ref
+                na=_attr(app,"name")
+                if na is not None:
+                    v=na.as_string() or na.resolved or na.raw_value
+                    if v: info.app_class=(info.package+v) if v.startswith(".") else v
+                ll=_attr(app,"localeList")
+                if ll is not None:
+                    info.locale_list=ll.as_string() or ll.resolved or ll.raw_value or ""
+                ic=_attr(app,"icon")
+                if ic and ic.resource_ref: icon_id=ic.resource_ref
+                ri=_attr(app,"roundIcon")
+                if ri and ri.resource_ref: round_id=ri.resource_ref
+                dbg=_attr(app,"debuggable")
+                if dbg: info.debuggable=(dbg.data_type==TYPE_INT_BOOLEAN and dbg.data!=0)
+                ab2=_attr(app,"allowBackup")
+                if ab2: info.allow_backup=(ab2.data_type==TYPE_INT_BOOLEAN and ab2.data!=0)
+                break
+            if not app_name:
+                for act in doc.elements("activity"):
+                    v=res(_attr(act,"label"),"zh")
+                    if v: app_name=v; break
+            info.app_name=app_name or info.package
+            info.app_name_default=app_name_default
+            info.launchable_activity=self._find_launcher(doc,info.package)
+            if full and label_ref:
+                try: info.app_names_all=[[l,v] for l,v in arsc.names_all(label_ref)]
+                except Exception: pass
+            if full:
+                for el in doc.elements("supports-screens"):
+                    tags=[]
+                    for a,cn in (("smallScreens","小屏"),("normalScreens","普通屏"),
+                                 ("largeScreens","大屏"),("xlargeScreens","特大屏")):
+                        at=_attr(el,a)
+                        if at is not None:
+                            truthy=(at.data!=0) if at.data_type==TYPE_INT_BOOLEAN else True
+                            if truthy: tags.append(cn)
+                    extras=[]
+                    for a,cn in (("anyDensity","任意密度"),("resizeable","可调整大小"),("compatibleWidthLimitDp","宽度上限")):
+                        if _attr(el,a) is not None: extras.append(cn)
+                    info.supports_screens=(", ".join(tags) if tags else "未声明 (默认支持全部)")
+                    if extras: info.supports_screens+="; "+", ".join(extras)
+            archs=set()
+            for n in names:
+                if n.startswith("lib/") and len(n.split("/"))>=3: archs.add(n.split("/")[1])
+            order=["arm64-v8a","armeabi-v7a","armeabi","x86","x86_64","mips"]
+            info.architectures=[a for a in order if a in archs]+sorted(archs-set(order))
+            if full:
+                self._load_icon(info,zf,arsc,icon_id,round_id,names)
+            else:
+                fb=_fallback_icon(names)
+                if fb:
+                    try: info.icon_bytes=zf.read(fb); info.icon_path=fb; info.icon_kind=_kind_of(fb,info.icon_bytes)
+                    except Exception: pass
+            if full:
+                self._read_signatures(info,self.path,names,zf)
+                self._detect_packers(info,zf,names)
+                info.sdk_level_name=_sdk_level_name(info.target_sdk or info.min_sdk)
+            return info
+        finally:
+            zf.close()
+    def _hashes(self,chunk=1024*1024):
+        """流式算三种哈希, 避免把整个 APK 读进内存 (2GB 的包不会撑爆内存)。"""
+        h256=hashlib.sha256(); hmd5=hashlib.md5(); h1=hashlib.sha1(); n=0
+        with open(self.path,"rb") as f:
+            while True:
+                b=f.read(chunk)
+                if not b: break
+                n+=len(b); h256.update(b); hmd5.update(b); h1.update(b)
+        return h256.hexdigest(),hmd5.hexdigest(),h1.hexdigest(),n
+    @staticmethod
+    def _detect_packers(info,zf,names):
+        try:
+            so_names={n.rsplit("/",1)[-1].lower() for n in names
+                      if n.startswith("lib/") and n.lower().endswith(".so")}
+            paths="\n".join(n.lower() for n in names)
+            scout=_DexScout(zf,names)
+            info.packers,info.fake_packers=packer.detect(so_names,paths,info.app_class,scout.hit)
+            if not info.packers:
+                h=packer.structure_hint(scout.total,info.file_size,0)
+                info.packer_hint=h or ""
+        except Exception as e:
+            info.packer_hint=f"查壳扫描异常: {e}"
+    @staticmethod
+    def _first(zf,name):
+        # 损坏的 ZIP 条目会抛 BadZipFile / zlib.error / RuntimeError, 不能只 catch KeyError
+        try: return zf.read(name)
+        except Exception: return None
+    def _text(self,el,name,ns=ANDROID_NS):
+        a=_attr(el,name,ns)
+        if a is None: return None
+        return a.resolved if a.resolved is not None else a.raw_value
+    @staticmethod
+    def _coded(a):
+        if a is None: return ""
+        if a.resolved is not None: return a.resolved
+        if a.raw_value is not None: return a.raw_value
+        i=a.as_int(); return "" if i is None else str(i)
+    def _resolved_or_ref(self,a,arsc,prefer=None):
+        if a is None: return None
+        if a.resolved is not None: return a.resolved
+        if a.raw_value is not None: return a.raw_value
+        if a.resource_ref: return arsc.resolve_string(a.resource_ref,prefer)
+        return None
+    @staticmethod
+    def _find_launcher(doc,package):
+        for act in list(doc.elements("activity"))+list(doc.elements("activity-alias")):
+            for flt in act.children:
+                if flt.tag!="intent-filter": continue
+                hm=any(_attr(c,"name") and _attr(c,"name").as_string()=="android.intent.action.MAIN" for c in flt.children if c.tag=="action")
+                hl=any(_attr(c,"name") and _attr(c,"name").as_string()=="android.intent.category.LAUNCHER" for c in flt.children if c.tag=="category")
+                if hm and hl:
+                    na=_attr(act,"name"); comp=na.as_string() if na else None
+                    if comp: return package+comp if comp.startswith(".") else comp
+        return ""
+    @staticmethod
+    def _load_icon(info,zf,arsc,icon_id,round_id,names):
+        for rid in (icon_id,round_id):
+            if not rid: continue
+            xp=arsc.resolve_file_path(rid,prefer_bitmap=False)
+            if xp and xp.lower().endswith(".xml") and "/anydpi-v26/" in xp: info.adaptive_icon=True; break
+        chosen=None; best=-1
+        for rid in (icon_id,round_id):
+            if not rid: continue
+            for e in arsc.entries(rid):
+                p=e.value
+                if p and p in names and _is_bitmap(p):
+                    try: fs=zf.getinfo(p).file_size
+                    except Exception: continue
+                    if fs>best: best,chosen=fs,p
+            if chosen: break
+        if chosen is None: chosen=_fallback_icon(names)
+        if chosen:
+            try: info.icon_bytes=zf.read(chosen); info.icon_path=chosen; info.icon_kind=_kind_of(chosen,info.icon_bytes)
+            except Exception: pass
+    @staticmethod
+    def _read_signatures(info,path,names,zf):
+        sig=[n for n in names if n.startswith("META-INF/") and n.upper().endswith((".RSA",".DSA",".EC"))]
+        v1_certs=[]
+        if sig:
+            info.sign_v1=True
+            for sf in sig:
+                try: blob=zf.read(sf)
+                except Exception: continue
+                for cder in parse_pkcs7_certs(blob):
+                    v1_certs.append(cder)
+                    if not info.cert:
+                        try:
+                            p=parse_certificate(cder); p.pop("cert_der",None); info.cert=dict(p)
+                        except Exception: pass
+        found,blocks,scan_ok=_scan_signing_block_file(path)
+        info.sign_v2=V2_BLOCK in found; info.sign_v3=V3_BLOCK in found
+        info.sign_v31=V31_BLOCK in found
+        # v4 签名不在签名块里: 它是与 APK 同目录的独立 .idsig 文件
+        info.sign_v4=_has_idsig(path)
+        # 收集 v2/v3(v3.1) 各渠道的签名人证书
+        block_certs={}
+        for pid,v3 in ((V2_BLOCK,False),(V3_BLOCK,True),(V31_BLOCK,True)):
+            blk=blocks.get(pid)
+            if not blk: continue
+            der=_extract_block_cert(blk,v3)
+            if der: block_certs[pid]=der
+        info.signing_consistency=_check_signing_consistency(
+            v1_certs,block_certs,
+            target_sdk=info.target_sdk,
+            cert_info=dict(info.cert,_has_v2=info.sign_v2 or info.sign_v3 or info.sign_v31,
+                           _scan_ok=scan_ok))
+def _is_bitmap(p): return p.lower().endswith((".png",".webp",".jpg",".jpeg",".gif",".bmp"))
+class _DexScout:
+    """classes*.dex 壳特征字符串按需扫描, 结果缓存避免重复扫描。
+    dex 的 string_data_item 位于 data 段(靠近文件尾部), 所以头尾各取 4MB:
+    只读头部会让大 dex (加固包的典型形态) 的特征串全部漏扫。"""
+    _MAX=4*1024*1024
+    def __init__(self,zf,names):
+        self.blobs=[]; self.total=0; self.cache={}
+        for n in names:
+            base=n.rsplit("/",1)[-1]
+            if re.fullmatch(r"classes\d*\.dex",base):
+                try: size=zf.getinfo(n).file_size
+                except Exception: size=0
+                self.total+=size
+                if size==0: continue
+                try:
+                    with zf.open(n) as fh:
+                        self.blobs.append(fh.read(min(size,self._MAX)))
+                        if size>self._MAX:
+                            try:
+                                fh.seek(size-self._MAX)
+                                self.blobs.append(fh.read(self._MAX))
+                            except Exception: pass
+                except Exception: pass
+    def hit(self,pat):
+        r=self.cache.get(pat)
+        if r is None:
+            r=any(pat in b for b in self.blobs)
+            self.cache[pat]=r
+        return r
+def _kind_of(path,raw):
+    if raw[:8]==b"\x89PNG\r\n\x1a\n": return "png"
+    if raw[:4]==b"RIFF" and raw[8:12]==b"WEBP": return "webp"
+    if raw[:3]==b"\xff\xd8\xff": return "jpeg"
+    if path.lower().endswith(".xml"): return "xml"
+    return path.rsplit(".",1)[-1].lower() if "." in path else "unknown"
+def _fallback_icon(names):
+    c=[n for n in names if n.startswith("res/") and _is_bitmap(n)]
+    if not c: return None
+    order=["xxxhdpi","xxhdpi","xhdpi","hdpi","mdpi","ldpi"]
+    def sc(n):
+        s=n.lower(); v=0
+        if "launcher" in s: v+=1000
+        if "ic_launcher" in s: v+=500
+        for i,t in enumerate(order):
+            if t in s: v+=100-i*10; break
+        return v
+    return max(c,key=sc)
+def _scan_signing_block(data,base=0,total=None):
+    """返回 (签名方案 ID 集合, {ID: block bytes}, 是否可信定位到签名块)。
+
+    data 可以是文件尾部片段, base 是该片段在文件中的起始偏移(默认整文件)。
+    第三个值用于区分「签名块里确实没有 v2/v3」和「根本没找到签名块」:
+    后者不能当作“此 APK 仅 v1”的证据, 否则正常包会被误判为重新打包。"""
+    import struct
+    found=set(); blocks={}; end=total if total is not None else base+len(data)
+    if end<24: return found, blocks, False
+    eoc=data.rfind(b"PK\x05\x06")
+    if eoc<0 or eoc+22>len(data): return found, blocks, False
+    cd=struct.unpack_from("<I",data,eoc+16)[0]      # 绝对偏移
+    loc=cd-base                                     # 片段内偏移
+    if cd<24 or cd>end or loc<24 or loc>len(data): return found, blocks, False
+    if data[loc-16:loc]!=SIGNING_MAGIC: return found, blocks, False
+    # 块结构: [size(8)][ID-value pairs...][size(8)][magic(16)][中央目录]
+    # 块起始 = 中央目录偏移 - (size + 8); size 与尾部 size 字段相等
+    size=struct.unpack_from("<Q",data,loc-24)[0]
+    bs=loc-size-8
+    if bs<8 or size+8>loc-24: return found, blocks, False
+    i=bs+8; pe=loc-24; ok=True
+    while i+12<=pe:
+        ps=struct.unpack_from("<Q",data,i)[0]
+        if ps<4 or i+8+ps>pe: ok=False; break
+        pid=struct.unpack_from("<I",data,i+8)[0]
+        found.add(pid); blocks[pid]=data[i+12:i+8+ps]
+        i+=8+ps
+    return found, blocks, ok
+
+def _scan_signing_block_file(path,tail_size=8*1024*1024):
+    """只读文件尾部再定位签名块, 不必为签名把整包读进内存。"""
+    try:
+        total=os.path.getsize(path)
+        off=max(0,total-tail_size)
+        with open(path,"rb") as f:
+            if off: f.seek(off)
+            buf=f.read()
+    except OSError:
+        return set(), {}, False
+    return _scan_signing_block(buf,off,total)
+
+def _has_idsig(path):
+    """v4 签名存放在与 APK 同目录的 .idsig 文件里(不在 APK 内部)。"""
+    for cand in (path+".idsig",):
+        try:
+            if os.path.getsize(cand)>0: return True
+        except OSError:
+            pass
+    return False
+
+# v2/v3 签名块里的 signer 证书偏移量
+V2_BLOCK=0x7109871a; V3_BLOCK=0xF05368C0; V31_BLOCK=0x1B93AD61
+
+def _extract_block_cert(block, v3=False):
+    """从 v2/v3/v3.1 签名 block 提取第一个 signer 的证书 DER。失败返回 None。
+
+    结构(三级长度前缀):
+      block       = [len signers][signers...]
+      signer      = [len signedData][signedData][...]        <- v3 的 min/max SDK 在
+                                                               signedData 之后, 故与 v2 相同
+      signedData  = [len digests][digests][len certs][certs][len attrs][attrs]
+    注意: 证书区长度是第三级前缀(l3), 不是附加属性长度。"""
+    import struct
+    def _lp(b,o):
+        n=struct.unpack_from("<I",b,o)[0]
+        return b[o+4:o+4+n], o+4+n
+    try:
+        signers,_=_lp(block,0)
+        signer,_=_lp(signers,0)
+        signed_data,_=_lp(signer,0)
+        _,o=_lp(signed_data,0)          # digests
+        certs,_=_lp(signed_data,o)      # certificates
+        der,_=_lp(certs,0)              # 第一张 X.509 证书
+        return der or None
+    except Exception:
+        return None
+def _check_signing_consistency(v1_certs,block_certs,target_sdk=None,cert_info=None):
+    """比对各签名渠道的证书 + 破解版启发式。返回 dict:
+    status: 'ok' 一致 / 'mismatch' 渠道证书不一致 / 'suspicious' 疑似重签名(破解版)
+            / 'single' 仅一种渠道 / 'none' 无签名
+    detail: 人类可读说明 (证据列表)"""
+    import hashlib, time
+    fps={}
+    if v1_certs:
+        fps["v1"]=frozenset(hashlib.sha256(c).hexdigest() for c in v1_certs)
+    names={V2_BLOCK:"v2",V3_BLOCK:"v3",V31_BLOCK:"v3.1"}
+    for pid,der in block_certs.items():
+        fps[names.get(pid,hex(pid))]=frozenset({hashlib.sha256(der).hexdigest()})
+    if not fps:
+        d0="未检测到任何签名 (未签名 APK)"
+        return {"status":"none","detail":d0,"lines":[d0]}
+    strong,weak=_heuristic_evidence(target_sdk,cert_info)
+    if len(fps)==1:
+        if strong or len(weak)>=2:
+            ev=strong+weak
+            return {"status":"suspicious","detail":"; ".join(ev),"lines":ev}
+        if weak:
+            return {"status":"single","detail":f"仅 {list(fps)[0]} 签名; {weak[0]}","lines":[f"仅 {list(fps)[0]} 签名",weak[0]]}
+        return {"status":"single","detail":f"仅 {list(fps)[0]} 签名","lines":[f"仅 {list(fps)[0]} 签名"]}
+    sets=list(fps.values())
+    if all(s==sets[0] for s in sets[1:]):
+        if strong or len(weak)>=2:
+            ev=strong+weak
+            return {"status":"suspicious","detail":"各渠道证书一致, 但: " + "; ".join(ev),"lines":["各渠道证书一致, 但:"]+ev}
+        return {"status":"ok","detail":"所有签名渠道证书一致: " + "+".join(fps),"lines":["所有签名渠道证书一致: " + "+".join(fps)]}
+    common=sets[0]
+    diff=[k for k,s in fps.items() if s!=common]
+    d0=f"签名证书不一致: {'+'.join(diff)} 与 {'+'.join(k for k in fps if k not in diff)} 的证书不同 (疑似重签名/破解版)"
+    return {"status":"mismatch","detail":d0,"lines":[d0]}
+
+_SUSPECT_WORDS=("patch","crack","debug","fake","mod","keygen","sign")
+def _heuristic_evidence(target_sdk,cert_info):
+    """破解版启发式证据。返回 (强证据列表, 弱证据列表)。
+    强: 证书主体可疑词; 弱: 证书新鲜(<180天), 仅 v1 缺 v2+。
+    单条弱证据不定罪 (F-Droid 等官方构建也可能只有 v1; 新上架应用证书也可能新)。"""
+    strong=[]; weak=[]
+    ci=cert_info or {}
+    nb=ci.get("not_before","")
+    if nb:
+        try:
+            import datetime
+            t=datetime.datetime.strptime(nb,"%Y-%m-%d %H:%M:%S")
+            days=(datetime.datetime.now()-t).days
+            if 0<=days<180:
+                weak.append(f"签名证书 {days} 天前刚生成 (正式应用证书通常在发布多年前签发)")
+        except Exception:
+            pass
+    subj=(ci.get("subject","") or "").lower()
+    for w in _SUSPECT_WORDS:
+        # 按词边界匹配: "design studio" 里的 sign 不算可疑词
+        if re.search(r"(?<![a-z])"+w+r"(?![a-z])",subj):
+            strong.append(f"证书主体含可疑词 '{w}' ({ci.get('subject')})")
+            break
+    if (target_sdk is not None and target_sdk>=24 and cert_info
+            and not cert_info.get("_has_v2") and cert_info.get("_scan_ok",True)):
+        # 仅在「确实定位到签名块、块内没有 v2/v3」时才作为证据;
+        # 压根没找到签名块(自定义签名/异常结构)不能拿来定罪
+        weak.append(f"targetSdk {target_sdk} 的正式应用通常带 v2+ 签名, 此 APK 仅 v1 (重新打包工具常见行为)")
+    return strong,weak
+def _sdk_level_name(sdk):
+    t={21:"Android 5.0 Lollipop",22:"Android 5.1 Lollipop",23:"Android 6.0 Marshmallow",24:"Android 7.0 Nougat",
+    25:"Android 7.1 Nougat",26:"Android 8.0 Oreo",27:"Android 8.1 Oreo",28:"Android 9 Pie",29:"Android 10",
+    30:"Android 11",31:"Android 12",32:"Android 12L",33:"Android 13",34:"Android 14",35:"Android 15",36:"Android 16"}
+    return t.get(sdk or 0,"")

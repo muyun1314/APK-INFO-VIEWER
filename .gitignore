@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# PyInstaller / 构建产物（可由 build.py 重建）
+build/
+build_setup/
+_payload/
+dist/
+*.spec
+
+# 本地临时文件 / 日志 / 截图素材
+_build_all.log
+*.log
+_build_backup/
+_shot/
+_doc_img/
+.qoder-input-images/
+
+# 编辑器 / Agent 本地数据（不是源码）
+.workbuddy/
+
+# 测试样本 apk（体积大，不入库）
+samples/
+
+# Windows
+Thumbs.db
+desktop.ini
