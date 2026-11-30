@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.0.4"
+APP_VER   = "2.0.5"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -429,9 +429,17 @@ def _pref_set(name, value):
 def _initial_theme():
     follow = str(_pref_get("FollowSystem", "1")) != "0"
     if follow:
-        return detect_system_theme()
+        return _theme_for_mode(detect_system_theme())
     t = str(_pref_get("Theme", "light"))
     return t if t in THEMES else "light"
+
+
+def _theme_for_mode(mode):
+    """跟随系统时按系统深浅色取对应配色: dark->ThemeDark, light->ThemeLight。
+    这样深浅两种情景各自记住一套颜色, 自动切换时知道该切到哪套。"""
+    if mode == "dark":
+        return str(_pref_get("ThemeDark", "dark"))
+    return str(_pref_get("ThemeLight", "light"))
 
 
 def _theme_thumb(name):
@@ -742,6 +750,8 @@ class ApkViewer(tk.Tk):
         self.after(150, self._titlebar_mode)
         self._last_req = 0.0
         self.after(500, self._activation_poll)
+        self._sys_theme = detect_system_theme() if str(_pref_get("FollowSystem", "1")) != "0" else None
+        self.after(3000, self._poll_system_theme)
         if path:
             self.load(path)
         self.deiconify()                # 位置已经摆好, 现在才真正显示
@@ -1050,9 +1060,12 @@ class ApkViewer(tk.Tk):
                 return
 
     def _apply_theme_now(self, name):
-        """立即换肤: 重建整套控件, 再重新加载当前 APK。"""
+        """立即换肤: 重建主窗口控件; 设置窗口若开着就就地刷新配色, 不销毁不闪窗。"""
         apply_theme(name)
+        keep = getattr(self, "_settings_dlg", None)
         for w in list(self.winfo_children()):
+            if w is keep:
+                continue
             w.destroy()
         self.configure(bg=BG)
         self._photo = None
@@ -1062,17 +1075,20 @@ class ApkViewer(tk.Tk):
         if self.current_path:
             self.load(self.current_path)
         self.update_idletasks()
+        self._refresh_settings_dialog()
 
     def _close_settings(self, dlg):
         hw = _top_hwnd_of(dlg)
         _settings_mark_clear(hw)
+        if getattr(self, "_settings_dlg", None) is dlg:
+            self._settings_dlg = None
         try:
             dlg.destroy()
         except tk.TclError:
             pass
 
     def _open_settings(self):
-        """设置: 主题配色 / 是否跟随系统 / 关联格式。全局只允许一个窗口。"""
+        """设置: 主题配色 / 跟随系统(深/浅各自记录) / 关联格式。全局只允许一个窗口。"""
         hw = _settings_window_hwnd()
         if hw:
             _activate_hwnd(hw)
@@ -1081,10 +1097,19 @@ class ApkViewer(tk.Tk):
         dlg = tk.Toplevel(self)
         dlg.withdraw()
         dlg.title("设置 - " + APP_TITLE)
-        dlg.configure(bg=BG)
         dlg.transient(self)             # 始终盖在所属主窗口之上
         dlg.resizable(False, False)
+        dlg.protocol("WM_DELETE_WINDOW", lambda: self._close_settings(dlg))
+        self._settings_dlg = dlg
+        self._build_settings_content(dlg)
+        self._layout_settings_dialog(dlg)
+        dlg.deiconify()
+        dlg.lift()
+        dlg.focus_force()
+        _settings_mark_write(_top_hwnd_of(dlg))
 
+    def _build_settings_content(self, dlg):
+        dlg.configure(bg=BG)
         cur = globals().get("CUR_THEME", "light")
         cur_idx = THEME_ORDER.index(cur) if cur in THEME_ORDER else 0
         theme_var = tk.IntVar(value=cur_idx)
@@ -1092,28 +1117,40 @@ class ApkViewer(tk.Tk):
         assoc_var = tk.StringVar(value=str(_pref_get("AssocMode", ASSOC_WITH_NUM)))
         thumbs = []
 
-        def reopen():
-            self._close_settings(dlg)
-            self.after(60, self._open_settings)
-
         def on_theme(idx):
             name = THEME_ORDER[idx]
-            # 手选主题就意味着不再跟随系统, 否则下一秒又会被系统主题覆盖回去。
             if follow_var.get():
-                follow_var.set(0)
-            _pref_set("FollowSystem", "0")
-            _pref_set("Theme", name)
-            self._apply_theme_now(name)
-            reopen()
+                # 跟随系统时, 手选配色只记到当前系统模式(深/浅)那一份, 不关闭跟随。
+                _pref_set("ThemeDark" if detect_system_theme() == "dark" else "ThemeLight", name)
+                self._apply_theme_now(name)
+            else:
+                _pref_set("Theme", name)
+                _pref_set("FollowSystem", "0")
+                self._apply_theme_now(name)
 
         def on_follow():
             on = bool(follow_var.get())
             _pref_set("FollowSystem", "1" if on else "0")
-            chosen = detect_system_theme() if on else str(_pref_get("Theme", "light"))
-            if chosen not in THEMES:
-                chosen = "light"
-            self._apply_theme_now(chosen)
-            reopen()
+            if on:
+                self._sys_theme = detect_system_theme()
+                self._apply_theme_now(_theme_for_mode(self._sys_theme))
+            else:
+                t = str(_pref_get("Theme", "light"))
+                self._apply_theme_now(t if t in THEMES else "light")
+
+        def on_dark_theme(cb):
+            name = cb.get()
+            if name in THEMES:
+                _pref_set("ThemeDark", name)
+                if follow_var.get() and getattr(self, "_sys_theme", None) == "dark":
+                    self._apply_theme_now(name)
+
+        def on_light_theme(cb):
+            name = cb.get()
+            if name in THEMES:
+                _pref_set("ThemeLight", name)
+                if follow_var.get() and getattr(self, "_sys_theme", None) == "light":
+                    self._apply_theme_now(name)
 
         def on_assoc():
             mode = assoc_var.get()
@@ -1121,6 +1158,8 @@ class ApkViewer(tk.Tk):
             try:
                 if _apply_assoc_setting(mode):
                     self._toast("关联格式已更新")
+                else:
+                    messagebox.showwarning("关联设置", "偏好已保存，但无法写入文件关联。", parent=dlg)
             except Exception as e:
                 messagebox.showwarning("关联设置", "偏好已保存，但写入文件关联失败：\n%s" % e,
                                        parent=dlg)
@@ -1133,8 +1172,8 @@ class ApkViewer(tk.Tk):
                              font=(FONT, 10, "bold"), bd=1,
                              highlightbackground=STROKE)
         sec1.pack(fill="x", padx=18, pady=(0, 8))
-        tk.Label(sec1, text="选中即生效；手选配色会自动关闭「跟随系统」", bg=BG,
-                 fg=MUTED, font=(FONT, 8)).pack(anchor="w", padx=10, pady=(4, 2))
+        tk.Label(sec1, text="选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下",
+                 bg=BG, fg=MUTED, font=(FONT, 8)).pack(anchor="w", padx=10, pady=(4, 2))
         box = tk.Frame(sec1, bg=BG)
         box.pack(fill="x", padx=10, pady=(0, 8))
         hsb = ttk.Scrollbar(box, orient="horizontal", style="DarkS.Horizontal.TScrollbar")
@@ -1169,7 +1208,7 @@ class ApkViewer(tk.Tk):
         cv.configure(scrollregion=cv.bbox("all"))
         dlg._thumbs = thumbs          # 必须留引用, 否则 PhotoImage 被 GC 后预览变空白
 
-        # ---- 2. 跟随系统 ----
+        # ---- 2. 跟随系统 + 深/浅各自配色 ----
         sec2 = tk.LabelFrame(dlg, text=" 2. 深浅色自动切换 ", bg=BG, fg=TEXT,
                              font=(FONT, 10, "bold"), bd=1,
                              highlightbackground=STROKE)
@@ -1178,8 +1217,20 @@ class ApkViewer(tk.Tk):
                        variable=follow_var, command=on_follow, bg=BG, fg=TEXT,
                        selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
                        font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=7)
-        tk.Label(sec2, text="开启后忽略上面的主题选择；关闭时使用上面选中的配色。",
-                 bg=BG, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", padx=10, pady=(0, 7))
+        tk.Label(sec2, text="开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。",
+                 bg=BG, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", padx=10, pady=(0, 5))
+        mode_row = tk.Frame(sec2, bg=BG)
+        mode_row.pack(fill="x", padx=10, pady=(0, 7))
+        dark_cb = ttk.Combobox(mode_row, values=THEME_ORDER, state="readonly", width=16)
+        dark_cb.set(str(_pref_get("ThemeDark", "dark")))
+        dark_cb.bind("<<ComboboxSelected>>", lambda e: on_dark_theme(dark_cb))
+        dark_cb.pack(side="left")
+        tk.Label(mode_row, text="深色时", bg=BG, fg=TEXT2, font=(FONT, 9)).pack(side="left", padx=(2, 10))
+        light_cb = ttk.Combobox(mode_row, values=THEME_ORDER, state="readonly", width=16)
+        light_cb.set(str(_pref_get("ThemeLight", "light")))
+        light_cb.bind("<<ComboboxSelected>>", lambda e: on_light_theme(light_cb))
+        light_cb.pack(side="left")
+        tk.Label(mode_row, text="浅色时", bg=BG, fg=TEXT2, font=(FONT, 9)).pack(side="left", padx=(2, 0))
 
         # ---- 3. 关联格式 ----
         sec3 = tk.LabelFrame(dlg, text=" 3. 关联格式 ", bg=BG, fg=TEXT,
@@ -1207,17 +1258,28 @@ class ApkViewer(tk.Tk):
         RButton(btns, "关闭", command=lambda: self._close_settings(dlg),
                 kind="ghost").pack(side="right")
 
-        # 高度按内容自适应, 再以主窗口为中心定位; transient 保证只在主窗口之上。
+    def _layout_settings_dialog(self, dlg):
+        """高度按内容自适应, 再以主窗口为中心定位; transient 保证只在主窗口之上。"""
         dlg.update_idletasks()
         h = min(dlg.winfo_reqheight(), dlg.winfo_screenheight() - 80)
-        dlg.geometry("520x%d" % h)
+        w = 520
+        dlg.geometry("%dx%d" % (w, h))
         dlg.update_idletasks()
-        x = self.winfo_rootx() + (self.winfo_width() - 520) // 2
+        x = self.winfo_rootx() + (self.winfo_width() - w) // 2
         y = self.winfo_rooty() + (self.winfo_height() - h) // 2
-        x = max(0, min(x, dlg.winfo_screenwidth() - 520))
+        x = max(0, min(x, dlg.winfo_screenwidth() - w))
         y = max(0, min(y, dlg.winfo_screenheight() - h))
         dlg.geometry("+%d+%d" % (x, y))
-        dlg.protocol("WM_DELETE_WINDOW", lambda: self._close_settings(dlg))
+
+    def _refresh_settings_dialog(self):
+        """换肤后若设置窗口还开着, 就地重建它的内容(配色刷新), 窗口本身不销毁 -> 不闪。"""
+        dlg = getattr(self, "_settings_dlg", None)
+        if dlg is None or not dlg.winfo_exists():
+            return
+        for w in list(dlg.winfo_children()):
+            w.destroy()
+        self._build_settings_content(dlg)
+        self._layout_settings_dialog(dlg)
         dlg.deiconify()
         dlg.lift()
         dlg.focus_force()
@@ -1865,6 +1927,22 @@ class ApkViewer(tk.Tk):
             pass
         try:
             self.after(500, self._activation_poll)
+        except Exception:
+            pass
+
+    def _poll_system_theme(self):
+        """跟随系统时, 每隔几秒探测一次 Windows 深浅色, 变了就换到对应配色。
+        之前只在启动时读一次, 用户中途切换系统主题不会有任何反应。"""
+        try:
+            follow = str(_pref_get("FollowSystem", "1")) != "0"
+            cur = detect_system_theme()
+            if follow and cur != getattr(self, "_sys_theme", None):
+                self._sys_theme = cur
+                self._apply_theme_now(_theme_for_mode(cur))
+        except Exception:
+            pass
+        try:
+            self.after(4000, self._poll_system_theme)
         except Exception:
             pass
 
@@ -2973,10 +3051,9 @@ def _write_assoc(dst, portable=False, mode=None):
 def _apply_assoc_setting(mode):
     """设置窗口改关联格式后立即生效; 偏好本身由调用方已经写好。"""
     dst = _install_dir()
-    portable = False
-    if not dst and _is_portable():
+    portable = not dst      # 没有明确安装信息时只写文件关联, 不写卸载项, 避免乱登记
+    if not dst:
         dst = os.path.dirname(os.path.abspath(sys.executable))
-        portable = True
     if not dst:
         return False
     _write_assoc(dst, portable=portable, mode=mode)

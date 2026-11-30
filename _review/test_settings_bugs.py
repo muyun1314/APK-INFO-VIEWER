@@ -132,8 +132,8 @@ def main():
         if d is None:
             app.destroy()
             return
-        check("theme pref saved", prefs["Theme"], "amber")
         check("theme applied", m.CUR_THEME, "amber")
+        check("theme pref saved (dark mode)", prefs.get("ThemeDark"), "amber")
         # 高度自适应: 不应是写死的 760
         check("height adaptive", d.winfo_height() < 700, True)
         app._close_settings(dialogs()[0])
