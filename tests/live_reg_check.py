@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import winreg
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -151,6 +152,50 @@ print("\n== 5. 偏好落盘核对 ==")
 check(mod._pref_get("AssocMode", "") == mod.ASSOC_APK_ONLY,
       "AssocMode 已持久化", "%r" % (mod._pref_get("AssocMode", ""),))
 check(bool(mod._pref_get("SettingsRev")), "SettingsRev 已写(其它窗口靠它同步)")
+
+print("\n== 6. 别的程序占着「默认应用」时, 选择关联也要能生效 ==")
+uc_sub = (r"Software\Microsoft\Windows\CurrentVersion\Explorer"
+          r"\FileExts\.apk\UserChoice")
+import time
+import winreg as _wr
+with _wr.CreateKeyEx(_wr.HKEY_CURRENT_USER, uc_sub, 0, _wr.KEY_WRITE) as k:
+    _wr.SetValueEx(k, "ProgID", 0, _wr.REG_SZ, "FakeOther.apk")
+    _wr.SetValueEx(k, "Hash", 0, _wr.REG_SZ, "fakehash")
+check(mod._reg_get(uc_sub, "ProgID") == "FakeOther.apk", "已伪造一个「别人的默认应用」")
+t0 = time.time()
+ok = mod._apply_assoc_setting(mod.ASSOC_APK_ONLY)
+dt = time.time() - t0
+check(ok, "外部 UserChoice 存在时也判定为生效")
+check(dt < 6.0, "写入耗时 %.2fs, 不会把界面卡死" % dt)
+check(mod._reg_get(uc_sub, "ProgID") is None, "外部 UserChoice 已清掉, Classes 默认值才管用")
+check(default_of(r"Software\Classes\.apk") == mod.PROGID, ".apk 现在指向本程序")
+st6, msg6 = mod._assoc_status(mod.ASSOC_APK_ONLY)
+check(st6, "状态回读: %s" % msg6)
+
+print("\n== 7. 取消关联后 .apk 仍有可用的默认程序 ==")
+mod._apply_assoc_setting(mod.ASSOC_NONE)
+d = default_of(r"Software\Classes\.apk")
+uc2 = mod._reg_get(uc_sub, "ProgID") or ""
+check((d or "").lower() not in ("apksee.apk", "apksee.dispatch"), "不再指向本程序", "%r" % (d,))
+check(uc2.lower() not in ("apksee.apk", "apksee.dispatch"), "UserChoice 也没指向本程序")
+if d:
+    check(mod._progid_alive(d), "默认程序是真实可用的: %r -> %s" % (d, mod._progid_label(d)))
+    check(default_of(r"Software\Classes\.apk").lower() != "ldmnq.apk",
+          "不会还原到 HKLM 里那个已卸载的 LDPlayer")
+else:
+    hv = values(r"Software\Classes\.apk")
+    check("" in hv, "本机没有可用原程序时写空值, 盖住 HKLM 的失效默认值(双击让 Windows 询问)")
+    check(not mod._progid_alive("ldmnq.apk"), "确认 HKLM 的 ldmnq.apk 确实是失效的(解释白图标现象)")
+st7, msg7 = mod._assoc_status(mod.ASSOC_NONE)
+check(st7, "状态回读: %s" % msg7)
+check(not key_exists(r"Software\Classes\%s" % mod.PROGID), "本程序 ProgID 已撤销")
+check(not key_exists(r"Software\Classes\%s" % mod.PROGID_DISPATCH), "分发器 ProgID 已撤销")
+
+print("\n== 8. 恢复成用户当前选择(只关联 .apk) ==")
+mod._apply_assoc_setting(mod.ASSOC_APK_ONLY)
+check(default_of(r"Software\Classes\.apk") == mod.PROGID, ".apk 重新归本程序")
+check(not key_exists(r"Software\Classes\.1"), ".1 依然干净")
+check(not key_exists(r"Software\Classes\%s" % mod.PROGID_DISPATCH), "分发器仍未注册")
 
 print("\n备份目录(需要还原就 reg import 对应 .reg): %s" % BAK)
 print("\n" + ("全部通过" if not FAILS else "失败 %d 项: %r" % (len(FAILS), FAILS)))

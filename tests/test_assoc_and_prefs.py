@@ -154,8 +154,14 @@ check(_get("Software\\Classes\\.apk") == mod.PROGID, ".apk 仍是主程序 ProgI
 print("\n== 5. 不关联任何格式: 全部还原 ==")
 mod._write_assoc(tmp, portable=False, mode=mod.ASSOC_NONE)
 for ext in [".apk"] + [".%d" % i for i in range(10)]:
-    check("software\\classes\\" + ext.lower() not in REG.tree,
-          "%s 的接管已完全撤销" % ext)
+    key = "software\\classes\\" + ext.lower()
+    if ext == ".apk":
+        # .apk 允许留一个"默认值为空"的键: 专门用来盖住 HKLM 里指向已卸载软件的
+        # 默认程序, 这样双击时 Windows 会问用哪个, 而不是去启动不存在的程序。
+        check(key not in REG.tree or _get("Software\\Classes\\.apk") in ("", None),
+              ".apk 不再指向本程序(空值或已删除)")
+    else:
+        check(key not in REG.tree, "%s 的接管已完全撤销" % ext)
 check(("software\\classes\\" + mod.PROGID.lower()) not in REG.tree
       and ("software\\classes\\" + mod.PROGID_DISPATCH.lower()) not in REG.tree,
       "两个 ProgID 都删掉了")

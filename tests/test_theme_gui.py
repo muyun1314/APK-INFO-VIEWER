@@ -240,7 +240,37 @@ app2.update()
 check(app2.cget("bg").lower() == mod.THEMES["blue"]["BG"].lower(),
       "系统变浅色 -> 自动用 ThemeLight(清爽工程蓝)")
 
-print("\n== 8. 收尾 ==")
+print("\n== 8. 关联设置后台执行, 点一下不假死 ==")
+stub = []
+real_apply, real_status = mod._apply_assoc_setting, mod._assoc_status
+
+def stub_apply(mode):
+    time.sleep(0.6)
+    stub.append(mode)
+    return True
+
+mod._apply_assoc_setting = stub_apply
+mod._assoc_status = lambda m: (True, "已关联 .apk（测试桩）")
+rb = [r for r in dlg2._assoc_radios if str(r.cget("value")) == "apk_only"][0]
+t0 = time.time()
+rb.invoke()
+dt = time.time() - t0
+check(dt < 0.2, "点单选框立即返回, 界面不假死", "%.3fs" % dt)
+check(str(rb.cget("state")) == "disabled", "更新期间选项被禁用(防重复点)")
+check("正在更新" in dlg2._assoc_note.cget("text"), "说明区显示「正在更新…」")
+for _ in range(120):
+    app2.update()
+    time.sleep(0.02)
+    if not dlg2._assoc_busy:
+        break
+check(not dlg2._assoc_busy, "后台更新已结束")
+check(str(rb.cget("state")) == "normal", "更新后选项恢复可点")
+check(stub == ["apk_only"], "后台确实调用了写入逻辑", "%r" % (stub,))
+check(dlg2._assoc_note.cget("text") == dlg2._assoc_note_text, "说明文字恢复原样")
+check(mod._pref_get("AssocMode", "") == "apk_only", "关联偏好已写入测试键")
+mod._apply_assoc_setting, mod._assoc_status = real_apply, real_status
+
+print("\n== 9. 收尾 ==")
 for w in (app2, app3):
     try:
         w.destroy()

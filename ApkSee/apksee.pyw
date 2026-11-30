@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.0.8"
+APP_VER   = "2.0.9"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -1472,16 +1472,76 @@ class ApkViewer(tk.Tk):
             return cb
 
         def on_assoc():
+            """改关联: 注册表 + 通知外壳可能在慢盘/安全软件上耗时几秒。
+
+            以前是在界面线程里同步干, 于是"点一下卡到假死"; 现在丢到后台线程,
+            界面立刻返回, 完成后再把真实结果(有效/无效/恢复成什么程序)提示出来。
+            """
             mode = sv["assoc"].get()
             _pref_set("AssocMode", mode)
-            try:
-                if _apply_assoc_setting(mode):
-                    self._toast("关联格式已更新")
-                else:
-                    messagebox.showwarning("关联设置", "偏好已保存，但无法写入文件关联。", parent=dlg)
-            except Exception as e:
-                messagebox.showwarning("关联设置", "偏好已保存，但写入文件关联失败：\n%s" % e,
-                                       parent=dlg)
+            if getattr(dlg, "_assoc_busy", False):
+                return
+            dlg._assoc_busy = True
+            for w in getattr(dlg, "_assoc_radios", []):
+                try:
+                    w.configure(state="disabled")
+                except Exception:
+                    pass
+            if getattr(dlg, "_assoc_note", None) is not None:
+                try:
+                    dlg._assoc_note.configure(text="正在更新文件关联，请稍候…", fg=ACCENT)
+                except Exception:
+                    pass
+            self._toast("正在更新文件关联…")
+
+            box = {}
+
+            def done(ok, msg):
+                dlg._assoc_busy = False
+                for w in getattr(dlg, "_assoc_radios", []):
+                    try:
+                        w.configure(state="normal")
+                    except Exception:
+                        pass
+                if getattr(dlg, "_assoc_note", None) is not None:
+                    try:
+                        dlg._assoc_note.configure(text=dlg._assoc_note_text, fg=MUTED)
+                    except Exception:
+                        pass
+                self._toast(msg, kind="ok" if ok else "warn")
+                if not ok:
+                    try:
+                        messagebox.showwarning(
+                            "关联设置",
+                            "%s\n\n偏好已保存，但这次没有真正生效。" % msg, parent=dlg)
+                    except Exception:
+                        pass
+
+            def work():
+                try:
+                    _apply_assoc_setting(mode)
+                    box["r"] = _assoc_status(mode)
+                except Exception as e:
+                    box["r"] = (False, "写入文件关联失败：%s" % e)
+
+            def poll(tries=0):
+                # 只在自己(主)线程里碰控件: 后台线程只往 box 里放结果。
+                if "r" in box:
+                    try:
+                        done(*box["r"])
+                    except tk.TclError:
+                        pass
+                    return
+                if tries > 150:                      # ~30s
+                    done(False, "更新超时：可能被安全软件或外壳卡住了")
+                    return
+                try:
+                    self.after(200, lambda: poll(tries + 1))
+                except tk.TclError:
+                    pass
+
+            threading.Thread(target=work, daemon=True).start()
+            self.after(200, poll)
 
         head = tk.Label(dlg, text="设置", bg=BG, fg=TEXT, font=(FONT, 15, "bold"))
         head.pack(anchor="w", padx=18, pady=(12, 6))
@@ -1553,26 +1613,28 @@ class ApkViewer(tk.Tk):
                              font=(FONT, 10, "bold"), bd=1,
                              highlightbackground=STROKE)
         sec3.pack(fill="x", padx=18, pady=(0, 8))
-        tk.Radiobutton(sec3, text="不关联任何格式（恢复系统默认）", variable=sv["assoc"],
-                       value=ASSOC_NONE, command=on_assoc, bg=BG, fg=TEXT,
-                       selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
-                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(7, 0))
-        tk.Radiobutton(sec3, text="只关联 .apk（最保守）", variable=sv["assoc"],
-                       value=ASSOC_APK_ONLY, command=on_assoc, bg=BG, fg=TEXT,
-                       selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
-                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(4, 0))
-        tk.Radiobutton(sec3, text="关联 .apk 和 .1（支持被重命名的 APK）",
-                       variable=sv["assoc"], value=ASSOC_WITH_NUM, command=on_assoc,
-                       bg=BG, fg=TEXT, selectcolor=FIELD, activebackground=BG,
-                       activeforeground=TEXT, font=(FONT, 9), anchor="w").pack(
-                           fill="x", padx=10, pady=(4, 0))
+        dlg._assoc_radios = []
+        dlg._assoc_busy = False
+        for rb_text, rb_val, rb_pad in ((
+                ("不关联任何格式（恢复系统默认）", ASSOC_NONE, (7, 0)),
+                ("只关联 .apk（最保守）", ASSOC_APK_ONLY, (4, 0)),
+                ("关联 .apk 和 .1（支持被重命名的 APK）", ASSOC_WITH_NUM, (4, 0)))):
+            rb = tk.Radiobutton(sec3, text=rb_text, variable=sv["assoc"], value=rb_val,
+                                command=on_assoc, bg=BG, fg=TEXT,
+                                selectcolor=FIELD, activebackground=BG,
+                                activeforeground=TEXT, font=(FONT, 9), anchor="w")
+            rb.pack(fill="x", padx=10, pady=rb_pad)
+            dlg._assoc_radios.append(rb)
         note = ("说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n"
-                "不关联：清掉本程序对 .apk / .0~.9 的接管, 恢复系统原来的默认程序。\n"
+                "不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n"
+                "        没有就让 Windows 双击时问你用哪个程序。\n"
                 "只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n"
                 "关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\n"
                 "model.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。")
-        tk.Label(sec3, text=note, bg=BG, fg=MUTED, font=(FONT, 8),
-                 justify="left", anchor="w").pack(fill="x", padx=10, pady=(5, 7))
+        dlg._assoc_note_text = note
+        dlg._assoc_note = tk.Label(sec3, text=note, bg=BG, fg=MUTED, font=(FONT, 8),
+                                   justify="left", anchor="w")
+        dlg._assoc_note.pack(fill="x", padx=10, pady=(5, 7))
 
         btns = tk.Frame(dlg, bg=BG)
         btns.pack(fill="x", padx=18, pady=(0, 10))
@@ -3017,9 +3079,14 @@ def _reg_key_exists(sub):
 
 
 def _refresh_shell():
+    """告诉外壳"关联变了"。
+
+    加 SHCNF_FLUSHNOWAIT(0x3000): 让外壳自己去后台刷新, 调用方立刻返回。
+    以前不带这个标志, 有些机器上 Explorer 会同步处理, 设置窗口就"点一下卡半天"。
+    """
     try:
         import ctypes
-        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0, None, None)
+        ctypes.windll.shell32.SHChangeNotify(0x08000000, 0x3000, None, None)
     except Exception:
         pass
 
@@ -3051,8 +3118,57 @@ def _assoc_command(progid, verb="open"):
         return ""
 
 
+def _progid_command(progid):
+    """ProgID 的打开命令。先看 HKCU\\Software\\Classes, 再看 HKLM 那份(不依赖外壳缓存)。"""
+    import winreg
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, r"Software\Classes\%s\shell\open\command" % progid) as k:
+                v = winreg.QueryValue(k, "")
+                if v:
+                    return v
+        except OSError:
+            continue
+    return ""
+
+
+def _progid_alive(progid):
+    """这个 ProgID 到底还能不能打开文件(命令存在, 且 exe 真的在)。"""
+    cmd = _progid_command(progid)
+    if not cmd:
+        return False
+    exe = cmd.strip()
+    if exe.startswith('"'):
+        exe = exe[1:].split('"', 1)[0]
+    else:
+        exe = exe.split(" ", 1)[0]
+    return bool(exe) and os.path.isfile(exe)
+
+
+def _progid_label(progid):
+    """给用户看的名字: ProgID 的默认值(程序名), 没有就退回 exe 文件名。"""
+    import winreg
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, r"Software\Classes\%s" % progid) as k:
+                v = winreg.QueryValue(k, "")
+                if v:
+                    return v
+        except OSError:
+            continue
+    cmd = _progid_command(progid)
+    if cmd:
+        exe = cmd.strip()
+        if exe.startswith('"'):
+            exe = exe[1:].split('"', 1)[0]
+        else:
+            exe = exe.split(" ", 1)[0]
+        return os.path.basename(exe)
+    return progid
+
+
 def _original_progid(ext):
-    """取回我们接管之前, 这个扩展名原本指向的 ProgID。"""
+    """取回我们接管之前, 这个扩展名原本指向的 ProgID(只认可用的, 不还一个打不开的)。"""
     name = ext.lstrip(".").lower()
     ours = {PROGID.lower(), PROGID_DISPATCH.lower()}
     candidates = []
@@ -3067,14 +3183,21 @@ def _original_progid(ext):
         pass
     # 2) 安装/注册时备份下来的旧值
     candidates.append(_reg_get(_assoc_backup_key(), name) or "")
-    # 3) 系统级 HKCR
+    # 3) 本机默认(HKLM) —— 注意不能读 HKCR: 它会把我们 HKCU 的接管值合并进来
+    try:
+        import winreg
+        candidates.append(winreg.QueryValue(
+            winreg.HKEY_LOCAL_MACHINE, r"Software\Classes\%s" % ext) or "")
+    except Exception:
+        pass
+    # 4) 用户级 HKCR(没有 HKLM 时兜底)
     try:
         import winreg
         candidates.append(winreg.QueryValue(winreg.HKEY_CLASSES_ROOT, ext) or "")
     except Exception:
         pass
     for p in candidates:
-        if p and p.lower() not in ours:
+        if p and p.lower() not in ours and _progid_alive(p):
             return p
     return ""
 
@@ -3255,13 +3378,18 @@ def _elevate_install(dst):
 
 
 def _reg_is_empty(sub):
-    """键里既没有默认值也没有任何值/子键 —— 才允许删。"""
+    """键里既没有默认值也没有任何值/子键 —— 才允许删。
+
+    默认值是空串也算"没有": 空值在 Windows 眼里等于"没有关联",
+    旧版给自己留下的 .1 空键就是这种, 不清掉 regedit 里照样看得见。
+    """
     import winreg
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub, 0, winreg.KEY_READ) as k:
             try:
-                winreg.QueryValueEx(k, "")
-                return False
+                v, _t = winreg.QueryValueEx(k, "")
+                if v not in ("", b""):
+                    return False
             except OSError:
                 pass
             try:
@@ -3406,10 +3534,21 @@ def _restore_exts(backup_key, exts):
             _reg_prune_empty(sub)
             continue
         bak = _reg_get(backup_key, ext.lstrip("."))
+        if not bak or bak.lower() in (PROGID.lower(), PROGID_DISPATCH.lower()) or \
+                not _progid_alive(bak):
+            # 备份没有/不可用就找回本机原来的默认程序, 免得"取消关联"后没有默认程序,
+            # .apk 图标变成白纸, 双击还得自己挑。
+            bak = _original_progid(ext)
         if bak:
             _reg_set(sub, "", bak)
         else:
-            _reg_del_value(sub, "")
+            # 本机没有还能用的原程序(HKLM 里那个可能指向已卸载的软件): 给 .apk 写空串,
+            # 盖住 HKLM 的失效默认值, 双击时 Windows 会问"用什么打开"。
+            # 数字扩展名(.0~.9)不写值, 直接删掉, 免得注册表里又留下一堆 .1 空键。
+            if ext in _EXTS_APK:
+                _reg_set(sub, "", "")
+            else:
+                _reg_del_value(sub, "")
         for pid in (PROGID, PROGID_DISPATCH):
             _reg_del_value(sub + r"\OpenWithProgids", pid)
         if (_reg_get(sub + r"\DefaultIcon") or "").lower().find("apk-info-viewer") >= 0:
@@ -3484,6 +3623,14 @@ def _write_assoc(dst, portable=False, mode=None):
         _reg_set(sub, "", pid)
         _reg_set(sub + r"\DefaultIcon", "", icon)
         _reg_set(sub + r"\OpenWithProgids", pid, "")
+    # Windows 把「用户亲自选过的默认程序」记在 FileExts\<ext>\UserChoice, 它的优先级
+    # 高于 Software\Classes 的默认值: 不把它挪开, 选了关联也是"看着不生效"。
+    # 只在本程序要接管这个扩展名时清, 别人的 UserChoice 一概不碰(除非它指向本程序旧值)。
+    for ext in (_EXTS if mode == ASSOC_WITH_NUM else _EXTS_APK):
+        uc = _EXPLORER + r"\FileExts" + "\\" + ext + r"\UserChoice"
+        pid_uc = _reg_get(uc, "ProgID") or ""
+        if pid_uc.lower() not in (PROGID.lower(), PROGID_DISPATCH.lower()):
+            _reg_del_tree(uc)
     if mode == ASSOC_WITH_NUM:
         # 数字扩展名统一走分发器: 把"打开方式"里指向主程序 ProgID 的旧值换成有效的情况下
         for ext in _EXTS_NUM:
@@ -3526,6 +3673,44 @@ def _write_assoc(dst, portable=False, mode=None):
         pass
 
 
+def _assoc_status(mode):
+    """回读注册表, 判断"这次设置到底生效了没有", 并给一句人话给用户看。"""
+    classes = r"Software\Classes"
+    own = (PROGID.lower(), PROGID_DISPATCH.lower())
+
+    def cur(ext):
+        return (_reg_get(r"%s\%s" % (classes, ext)) or "")
+
+    def userchoice(ext):
+        return (_reg_get(_EXPLORER + r"\FileExts" + "\\" + ext + r"\UserChoice",
+                         "ProgID") or "")
+
+    if mode == ASSOC_NONE:
+        v = cur(".apk")
+        if v.lower() in own:
+            return False, "关联没有清掉，.apk 仍然指向本程序"
+        if v:
+            return True, "已取消关联，.apk 恢复为「%s」" % _progid_label(v)
+        return True, "已取消关联；本机没有其它已安装的 .apk 程序，双击时由 Windows 选程序"
+
+    if mode == ASSOC_WITH_NUM:
+        if cur(".apk").lower() != PROGID.lower():
+            return False, "写入后 .apk 的默认程序不是本程序"
+        bad = [e for e in _EXTS_NUM
+               if cur(e).lower() not in (PROGID_DISPATCH.lower(),)]
+        if bad:
+            return False, "写入后 %s 没有指向智能分发器" % ", ".join(bad[:3])
+        return True, "已关联 .apk 和 .1（.1 走智能分发器）"
+
+    if cur(".apk").lower() != PROGID.lower():
+        return False, "写入后 .apk 的默认程序不是本程序"
+    uc = userchoice(".apk")
+    if uc and uc.lower() not in own:
+        # 别的程序在 FileExts 里写着"用户就是选它", Windows 会优先用它
+        return False, "Windows 的「默认应用」里还记着另一个程序「%s」" % _progid_label(uc)
+    return True, "已关联 .apk（不碰 .1 等其它扩展名）"
+
+
 def _apply_assoc_setting(mode):
     """设置窗口改关联格式后立即生效; 偏好本身由调用方已经写好。"""
     dst = _install_dir()
@@ -3536,7 +3721,7 @@ def _apply_assoc_setting(mode):
         return False
     _write_assoc(dst, portable=portable, mode=mode)
     _refresh_shell()
-    return True
+    return bool(_assoc_status(mode)[0])
 
 
 def _preinstall_uninstall_old(dst):
@@ -3750,10 +3935,18 @@ def _uninstall_registry(portable=False, keep_settings=False):
             continue
         name = ext.lstrip(".")
         bak = _reg_get(backup_key, name)
+        if not bak or bak.lower() in (PROGID.lower(), PROGID_DISPATCH.lower()) or \
+                not _progid_alive(bak):
+            bak = _original_progid(ext)            # 备份不可用就找本机现存的默认程序
         if bak:
             _reg_set(sub, "", bak)                 # 还原成本程序接管之前的那个
         elif _reg_get(sub) in (PROGID, PROGID_DISPATCH):
-            _reg_del_value(sub, "")
+            # 没有能用的原程序: .apk 用空串盖住 HKLM 的失效默认值(让 Windows 询问),
+            # 数字扩展名直接删值, 不留空键。
+            if ext in _EXTS_APK:
+                _reg_set(sub, "", "")
+            else:
+                _reg_del_value(sub, "")
         for pid in (PROGID, PROGID_DISPATCH):
             _reg_del_value(sub + r"\OpenWithProgids", pid)
         if (_reg_get(sub + r"\DefaultIcon") or "").lower().find("apk-info-viewer") >= 0:
