@@ -1,6 +1,15 @@
-APK INFO VIEWER 2.1.0
+APK INFO VIEWER 2.1.1
 
 变更:
+2.1.1
+- **去掉从右往左书写(RTL)的语言**: 移除阿拉伯语(العربية)。Tk 只有左到右布局, 阿语会出现
+  整行左对齐、标点跑到行首、与包名/哈希混排乱序的问题, 与其半吊子不如不做。
+  希伯来语、波斯语、乌尔都语本就没在内置列表里, 一并明确排除。
+- 现在内置 **16 种语言**: 中文(默认)、English、日本語、한국어、Français、Deutsch、Español、
+  Português、Русский、Italiano、Nederlands、हिन्दी、ไทย、Tiếng Việt、Bahasa Indonesia、Türkçe,
+  全部从左往右书写, 版式与中文/英文一致, 不需要镜像。
+- 语言下拉框、注册表里的 `Lang` 值同步收窄; 若旧配置里存的是 `ar`, 启动时按非法值回退中文。
+- 产物文件名同步为 `APK-INFO-VIEWER-2.1.1-Setup.exe` / `APK-INFO-VIEWER-2.1.1-绿色版.zip`。
 2.1.0
 - **新增「语言」设置, 17 种界面语言**: 中文(默认)、English、日本語、한국어、Français、Deutsch、
   Español、Português、Русский、Italiano、Nederlands、हिन्दी、العربية、ไทย、Tiếng Việt、

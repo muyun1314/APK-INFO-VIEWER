@@ -83,11 +83,16 @@ def main():
     print("== 1. 语言清单 ==")
     codes = [c for c, _n in mod.LANGUAGES]
     want = {"zh", "en", "ja", "ko", "fr", "de", "es", "pt", "ru",
-            "it", "nl", "hi", "ar", "th", "vi", "id", "tr"}
-    check(set(codes) == want, "17 种语言都在列表里", "缺少 %s" % (want - set(codes)))
+            "it", "nl", "hi", "th", "vi", "id", "tr"}
+    check(set(codes) == want, "16 种语言都在列表里", "缺少 %s / 多出 %s"
+          % (want - set(codes), set(codes) - want))
     check(len(codes) == len(set(codes)), "没有重复语言代码")
     check(len(mod._I18N) == len(codes) - 1, "除中文外每门语言都有词典",
           "词典 %d / 应有 %d" % (len(mod._I18N), len(codes) - 1))
+    rtl = {"ar", "he", "fa", "ur"} & set(codes)
+    check(not rtl, "不含从右往左书写的语言(阿语/希伯来语/波斯语/乌尔都语)", str(rtl))
+    check("ar" not in mod._I18N and "العربية" not in mod._LANG_NAMES,
+          "阿语词条与名称已彻底移除")
 
     print("\n== 2. 每门语言的词条完整 ==")
     keys = list(mod._I18N["en"].keys())
@@ -114,7 +119,8 @@ def main():
                                      ("ja", "基本情報", "設定"),
                                      ("fr", "Informations", "Paramètres"),
                                      ("ru", "Основное", "Настройки"),
-                                     ("ar", "معلومات أساسية", "الإعدادات"),
+                                     ("hi", "मूल जानकारी", "सेटिंग्स"),
+                                     ("th", "ข้อมูลพื้นฐาน", "การตั้งค่า"),
                                      ("tr", "Temel bilgi", "Ayarlar")):
         app._apply_lang(code)
         app.update()
