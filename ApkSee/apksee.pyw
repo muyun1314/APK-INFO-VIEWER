@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.0.9"
+APP_VER   = "2.1.0"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -358,6 +358,1752 @@ THEMES = {
     },
 }
 THEME_ORDER = ("light", "dark", "blue", "night", "teal", "amber", "purple")
+
+# ---------- 多语言 (界面文案) ----------
+# 只翻译界面上的固定文案; 用户数据(包名/路径/权限名等)保持原样。
+LANGUAGES = (("zh", "简体中文"), ("en", "English"), ("ja", "日本語"),
+             ("ko", "한국어"), ("fr", "Français"), ("de", "Deutsch"),
+             ("es", "Español"), ("pt", "Português"), ("ru", "Русский"),
+             ("it", "Italiano"), ("nl", "Nederlands"), ("hi", "हिन्दी"),
+             ("ar", "العربية"), ("th", "ไทย"), ("vi", "Tiếng Việt"),
+             ("id", "Bahasa Indonesia"), ("tr", "Türkçe"))
+_LANG = "zh"
+_LANG_NAMES = dict(LANGUAGES)
+
+_I18N = {
+    "en": {
+        "设置": "Settings",
+        "自定义命名": "Custom name",
+        "按应用名命名": "Use app name",
+        "改回 .apk": "Restore .apk",
+        "导出图标": "Export icon",
+        "复制全部": "Copy all",
+        "打开 APK": "Open APK",
+        "导出报告": "Export report",
+        "未选择文件": "No file selected",
+        "点击「打开 APK」或双击 .apk 文件": 'Click "Open APK" or double-click an .apk file',
+        "基本信息": "Basic info",
+        "查壳 / 清单": "Packer / Manifest",
+        "权限列表": "Permissions",
+        "签名 / 校验": "Signature",
+        "解析失败": "Parse failed",
+        "文件可能不是有效的 APK": "This file may not be a valid APK",
+        "还没有加载任何 APK": "No APK loaded yet",
+        "拖进来的不是文件": "The dropped item is not a file",
+        " 1. 主题颜色 ": " 1. Theme color ",
+        " 2. 深浅色自动切换 ": " 2. Auto light/dark ",
+        " 3. 关联格式 ": " 3. File association ",
+        " 4. 语言 ": " 4. Language ",
+        "选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下":
+            "Applies immediately. With system following on, your pick is saved "
+            "for the current system mode (dark/light).",
+        "跟随 Windows 系统自动切换深色 / 浅色":
+            "Follow Windows dark / light mode automatically",
+        "开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。":
+            "When on, the two colors below switch automatically; "
+            "when off, the color selected above is used.",
+        "深色时使用": "In dark mode",
+        "浅色时使用": "In light mode",
+        "不关联任何格式（恢复系统默认）":
+            "Don't associate any format (restore system default)",
+        "只关联 .apk（最保守）": "Only .apk (most conservative)",
+        "关联 .apk 和 .1（支持被重命名的 APK）":
+            "Associate .apk and .1 (for renamed APKs)",
+        "关闭": "Close",
+        "关联设置": "File association",
+        "说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n"
+        "不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n"
+        "        没有就让 Windows 双击时问你用哪个程序。\n"
+        "只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n"
+        "关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\n"
+        "model.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。":
+            "Note: Windows opens by the last extension, so x.apk.1 actually goes through .1.\n"
+            "Don't associate: removes this app's takeover of .apk / .0~.9. If another .apk app "
+            "exists it is restored;\n"
+            "        otherwise Windows asks which app to use.\n"
+            "Only .apk: safest, never touches .1, but xxx.apk.1 cannot be opened by double-click.\n"
+            "Associate .1: a dispatcher double-checks; it opens only when the name contains apk "
+            "and the content is a real APK.\n"
+            "Files like model.prt.1 go to the original default app. "
+            "Cost: .0~.9 is taken over temporarily and restored on uninstall.",
+        "经典米色": "Classic Beige",
+        "经典深空蓝": "Classic Deep Blue",
+        "清爽工程蓝": "Fresh Blue",
+        "护眼深色": "Eye-care Dark",
+        "低饱和青灰": "Muted Teal",
+        "琥珀暖橙": "Amber Warm",
+        "淡紫科技": "Lilac Tech",
+        "应用名称": "App name",
+        "默认名称": "Default label",
+        "版本名 versionName": "Version name",
+        "版本号 versionCode": "Version code",
+        "包名": "Package",
+        "应用名多语言": "Localized names",
+        "入口 Application": "Application class",
+        "启动 Activity": "Launcher activity",
+        "图标文件": "Icon file",
+        "自适应图标": "Adaptive icon",
+        "ABI 架构": "ABIs",
+        "SDK 版本": "SDK version",
+        "屏幕支持 supports-screens": "supports-screens",
+        "语言清单 localeList": "localeList",
+        "允许备份 allowBackup": "allowBackup",
+        "可调试 debuggable": "debuggable",
+        "文件大小": "File size",
+        "文件 MD5": "File MD5",
+        "文件 SHA-1": "File SHA-1",
+        "文件 SHA-256": "File SHA-256",
+        "签名方案": "Signature scheme",
+        "证书主体 Subject": "Certificate subject",
+        "颁发者 Issuer": "Issuer",
+        "序列号 Serial": "Serial",
+        "签名算法": "Signature algorithm",
+        "生效时间": "Valid from",
+        "到期时间": "Valid until",
+        "证书 MD5": "Cert MD5",
+        "证书 SHA-1": "Cert SHA-1",
+        "证书 SHA-256": "Cert SHA-256",
+        "公钥 SHA-256": "Public key SHA-256",
+        "查壳结论": "Packer verdict",
+        "伪加固警告": "Fake-hardening warning",
+        "重签名检测": "Re-sign detection",
+        "正在解析…": "Parsing…",
+        "正在更新文件关联，请稍候…": "Updating file associations, please wait…",
+        "正在更新文件关联…": "Updating file associations…",
+        "更新超时：可能被安全软件或外壳卡住了":
+            "Update timed out — security software or the shell may be blocking it",
+        "正在关闭 APK INFO VIEWER…": "Closing APK INFO VIEWER…",
+        "卸载": "Uninstall",
+        "取消": "Cancel",
+        "确定": "OK",
+        "安装": "Install",
+        "安装完成": "Installation complete",
+        "安装失败": "Installation failed",
+        "浏览…": "Browse…",
+        "请填写安装位置": "Please enter the install folder",
+        "版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK":
+            "v%s    ·    Read-only view of APK signature / permissions / packing. "
+            "It never installs or runs the APK.",
+        "共声明 %d 项权限": "%d permissions declared",
+        "文件关联设置失败": "Failed to set file association",
+        "一键改名失败": "Rename failed",
+        "名称为空, 已取消": "The name is empty, cancelled",
+        "文件名已经是目标名称，无需修改": "The file already has that name",
+        "文件名已经是该名称，无需修改": "The file already has that name",
+        "文件扩展名已经是 .apk，无需修改": "The extension is already .apk",
+        "当前 APK 没有可导出的图标": "This APK has no exportable icon",
+        "自定义文件名": "Custom file name",
+        "只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK":
+            "Read-only view of APK signature / permissions / packing",
+    },
+    "ja": {
+        "设置": "設定",
+        "自定义命名": "カスタム名",
+        "按应用名命名": "アプリ名で命名",
+        "改回 .apk": ".apk に戻す",
+        "导出图标": "アイコン出力",
+        "复制全部": "すべてコピー",
+        "打开 APK": "APK を開く",
+        "导出报告": "レポート出力",
+        "未选择文件": "ファイル未選択",
+        "点击「打开 APK」或双击 .apk 文件":
+            "「APK を開く」をクリック、または .apk をダブルクリック",
+        "基本信息": "基本情報",
+        "查壳 / 清单": "難読化・マニフェスト",
+        "权限列表": "権限一覧",
+        "签名 / 校验": "署名・検証",
+        "解析失败": "解析に失敗",
+        "文件可能不是有效的 APK": "有効な APK ではない可能性があります",
+        "还没有加载任何 APK": "APK がまだ読み込まれていません",
+        "拖进来的不是文件": "ドロップされたのはファイルではありません",
+        " 1. 主题颜色 ": " 1. テーマカラー ",
+        " 2. 深浅色自动切换 ": " 2. ライト/ダーク自動切替 ",
+        " 3. 关联格式 ": " 3. ファイルの関連付け ",
+        " 4. 语言 ": " 4. 言語 ",
+        "选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下":
+            "選ぶとすぐ反映。システム連動がオンのときは、現在のモード"
+            "(ダーク/ライト)側に保存されます。",
+        "跟随 Windows 系统自动切换深色 / 浅色":
+            "Windows のダーク/ライトに自動で合わせる",
+        "开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。":
+            "オンにすると下の2つの配色を自動で切り替えます。"
+            "オフのときは上で選んだ色を使います。",
+        "深色时使用": "ダーク時に使用",
+        "浅色时使用": "ライト時に使用",
+        "不关联任何格式（恢复系统默认）":
+            "どの形式にも関連付けない（システム既定に戻す）",
+        "只关联 .apk（最保守）": ".apk のみ（最も安全）",
+        "关联 .apk 和 .1（支持被重命名的 APK）":
+            ".apk と .1 を関連付け（リネームされた APK 対応）",
+        "关闭": "閉じる",
+        "关联设置": "関連付け",
+        "说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n"
+        "不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n"
+        "        没有就让 Windows 双击时问你用哪个程序。\n"
+        "只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n"
+        "关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\n"
+        "model.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。":
+            "説明：Windows は最後の拡張子で開くため、x.apk.1 は実際には .1 を使います。\n"
+            "関連付けなし：本アプリの .apk / .0~.9 の引き継ぎを解除します。"
+            "他の .apk アプリがあればそちらに戻し、\n"
+            "        なければダブルクリック時に Windows が確認します。\n"
+            ".apk のみ：最も安全で .1 には触れませんが、xxx.apk.1 は開けません。\n"
+            ".1 を関連付け：ディスパッチャが再判定し、名前に apk を含み中身が本物の APK の"
+            "ときだけ開きます。\n"
+            "model.prt.1 などは元の既定アプリに渡します。"
+            "代わりに .0~.9 を一時的に引き継ぎ、削除時に戻します。",
+        "经典米色": "クラシックベージュ",
+        "经典深空蓝": "クラシックディープブルー",
+        "清爽工程蓝": "フレッシュブルー",
+        "护眼深色": "アイケアダーク",
+        "低饱和青灰": "ミュートティール",
+        "琥珀暖橙": "アンバーウォーム",
+        "淡紫科技": "ライラックテック",
+        "应用名称": "アプリ名",
+        "默认名称": "既定の名前",
+        "版本名 versionName": "バージョン名",
+        "版本号 versionCode": "バージョンコード",
+        "包名": "パッケージ名",
+        "应用名多语言": "多言語アプリ名",
+        "入口 Application": "Application クラス",
+        "启动 Activity": "起動 Activity",
+        "图标文件": "アイコンファイル",
+        "自适应图标": "アダプティブアイコン",
+        "ABI 架构": "ABI",
+        "SDK 版本": "SDK バージョン",
+        "屏幕支持 supports-screens": "supports-screens",
+        "语言清单 localeList": "言語リスト",
+        "允许备份 allowBackup": "allowBackup",
+        "可调试 debuggable": "debuggable",
+        "文件大小": "ファイルサイズ",
+        "文件 MD5": "ファイル MD5",
+        "文件 SHA-1": "ファイル SHA-1",
+        "文件 SHA-256": "ファイル SHA-256",
+        "签名方案": "署名方式",
+        "证书主体 Subject": "証明書サブジェクト",
+        "颁发者 Issuer": "発行者",
+        "序列号 Serial": "シリアル",
+        "签名算法": "署名アルゴリズム",
+        "生效时间": "有効開始",
+        "到期时间": "有効期限",
+        "证书 MD5": "証明書 MD5",
+        "证书 SHA-1": "証明書 SHA-1",
+        "证书 SHA-256": "証明書 SHA-256",
+        "公钥 SHA-256": "公開鍵 SHA-256",
+        "查壳结论": "難読化の判定",
+        "伪加固警告": "偽の難読化警告",
+        "重签名检测": "再署名の検出",
+        "正在解析…": "解析中…",
+        "正在更新文件关联，请稍候…": "関連付けを更新中、しばらくお待ちください…",
+        "正在更新文件关联…": "関連付けを更新中…",
+        "更新超时：可能被安全软件或外壳卡住了":
+            "更新がタイムアウトしました。セキュリティソフトなどが妨げている可能性があります",
+        "正在关闭 APK INFO VIEWER…": "APK INFO VIEWER を終了しています…",
+        "卸载": "アンインストール",
+        "取消": "キャンセル",
+        "确定": "OK",
+        "安装": "インストール",
+        "安装完成": "インストール完了",
+        "安装失败": "インストールに失敗",
+        "浏览…": "参照…",
+        "请填写安装位置": "インストール先を入力してください",
+        "版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK":
+            "v%s    ·    APK の署名・権限・難読化を閲覧のみ。インストールや実行はしません。",
+        "共声明 %d 项权限": "権限 %d 件",
+        "文件关联设置失败": "関連付けの設定に失敗",
+        "一键改名失败": "名前の変更に失敗",
+        "名称为空, 已取消": "名前が空のため中止しました",
+        "文件名已经是目标名称，无需修改": "すでにその名前です",
+        "文件名已经是该名称，无需修改": "すでにその名前です",
+        "文件扩展名已经是 .apk，无需修改": "拡張子はすでに .apk です",
+        "当前 APK 没有可导出的图标": "この APK に出力できるアイコンがありません",
+        "自定义文件名": "ファイル名を指定",
+        "只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK":
+            "APK の署名・権限・難読化を閲覧のみ",
+    },
+    "ko": {
+        "设置": "설정",
+        "自定义命名": "이름 직접 지정",
+        "按应用名命名": "앱 이름으로 지정",
+        "改回 .apk": ".apk로 되돌리기",
+        "导出图标": "아이콘 내보내기",
+        "复制全部": "전체 복사",
+        "打开 APK": "APK 열기",
+        "导出报告": "보고서 내보내기",
+        "未选择文件": "선택된 파일 없음",
+        "点击「打开 APK」或双击 .apk 文件":
+            '"APK 열기"를 누르거나 .apk 파일을 더블클릭',
+        "基本信息": "기본 정보",
+        "查壳 / 清单": "난독화·매니페스트",
+        "权限列表": "권한 목록",
+        "签名 / 校验": "서명·검증",
+        "解析失败": "분석 실패",
+        "文件可能不是有效的 APK": "유효한 APK가 아닐 수 있습니다",
+        "还没有加载任何 APK": "아직 불러온 APK가 없습니다",
+        "拖进来的不是文件": "끌어온 항목이 파일이 아닙니다",
+        " 1. 主题颜色 ": " 1. 테마 색상 ",
+        " 2. 深浅色自动切换 ": " 2. 라이트/다크 자동 전환 ",
+        " 3. 关联格式 ": " 3. 파일 연결 ",
+        " 4. 语言 ": " 4. 언어 ",
+        "选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下":
+            "선택 즉시 적용. 시스템 연동 중에는 현재 모드(다크/라이트) 쪽에 저장됩니다.",
+        "跟随 Windows 系统自动切换深色 / 浅色":
+            "Windows 다크/라이트 모드를 자동으로 따름",
+        "开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。":
+            "켜면 아래 두 색상을 자동 전환하고, 끄면 위에서 고른 색상을 사용합니다.",
+        "深色时使用": "다크 모드에서 사용",
+        "浅色时使用": "라이트 모드에서 사용",
+        "不关联任何格式（恢复系统默认）":
+            "어떤 형식도 연결 안 함 (시스템 기본으로 복원)",
+        "只关联 .apk（最保守）": ".apk만 연결 (가장 보수적)",
+        "关联 .apk 和 .1（支持被重命名的 APK）":
+            ".apk와 .1 연결 (이름이 바뀐 APK 지원)",
+        "关闭": "닫기",
+        "关联设置": "파일 연결",
+        "说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n"
+        "不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n"
+        "        没有就让 Windows 双击时问你用哪个程序。\n"
+        "只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n"
+        "关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\n"
+        "model.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。":
+            "설명: Windows는 마지막 확장자로 열기 때문에 x.apk.1은 실제로 .1로 처리됩니다.\n"
+            "연결 안 함: 이 앱의 .apk / .0~.9 점유를 해제합니다. 다른 .apk 앱이 있으면 "
+            "그쪽으로 복원하고,\n"
+            "        없으면 더블클릭 시 Windows가 어떤 앱으로 열지 물어봅니다.\n"
+            ".apk만: 가장 안전하고 .1은 건드리지 않지만 xxx.apk.1은 더블클릭으로 열 수 없습니다.\n"
+            ".1 연결: 디스패처가 재판정하여 이름에 apk가 있고 내용이 실제 APK일 때만 엽니다.\n"
+            "model.prt.1 같은 파일은 원래 기본 앱으로 넘깁니다. "
+            "대신 .0~.9를 임시로 점유하고 삭제 시 복원합니다.",
+        "经典米色": "클래식 베이지",
+        "经典深空蓝": "클래식 딥블루",
+        "清爽工程蓝": "프레시 블루",
+        "护眼深色": "아이케어 다크",
+        "低饱和青灰": "뮤트 틸그레이",
+        "琥珀暖橙": "앰버 웜",
+        "淡紫科技": "라일락 테크",
+        "应用名称": "앱 이름",
+        "默认名称": "기본 이름",
+        "版本名 versionName": "버전 이름",
+        "版本号 versionCode": "버전 코드",
+        "包名": "패키지명",
+        "应用名多语言": "다국어 앱 이름",
+        "入口 Application": "Application 클래스",
+        "启动 Activity": "시작 Activity",
+        "图标文件": "아이콘 파일",
+        "自适应图标": "어댑티브 아이콘",
+        "ABI 架构": "ABI",
+        "SDK 版本": "SDK 버전",
+        "屏幕支持 supports-screens": "supports-screens",
+        "语言清单 localeList": "localeList",
+        "允许备份 allowBackup": "allowBackup",
+        "可调试 debuggable": "debuggable",
+        "文件大小": "파일 크기",
+        "文件 MD5": "파일 MD5",
+        "文件 SHA-1": "파일 SHA-1",
+        "文件 SHA-256": "파일 SHA-256",
+        "签名方案": "서명 방식",
+        "证书主体 Subject": "인증서 주체",
+        "颁发者 Issuer": "발급자",
+        "序列号 Serial": "시리얼",
+        "签名算法": "서명 알고리즘",
+        "生效时间": "유효 시작",
+        "到期时间": "유효 만료",
+        "证书 MD5": "인증서 MD5",
+        "证书 SHA-1": "인증서 SHA-1",
+        "证书 SHA-256": "인증서 SHA-256",
+        "公钥 SHA-256": "공개키 SHA-256",
+        "查壳结论": "난독화 판정",
+        "伪加固警告": "위장 난독화 경고",
+        "重签名检测": "재서명 감지",
+        "正在解析…": "분석 중…",
+        "正在更新文件关联，请稍候…": "파일 연결을 업데이트하는 중입니다…",
+        "正在更新文件关联…": "파일 연결 업데이트 중…",
+        "更新超时：可能被安全软件或外壳卡住了":
+            "업데이트 시간 초과 — 보안 프로그램이나 셸이 막고 있을 수 있습니다",
+        "正在关闭 APK INFO VIEWER…": "APK INFO VIEWER 종료 중…",
+        "卸载": "제거",
+        "取消": "취소",
+        "确定": "확인",
+        "安装": "설치",
+        "安装完成": "설치 완료",
+        "安装失败": "설치 실패",
+        "浏览…": "찾아보기…",
+        "请填写安装位置": "설치 위치를 입력하세요",
+        "版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK":
+            "v%s    ·    APK 서명·권한·난독화 정보를 보기 전용으로 표시합니다. "
+            "설치하거나 실행하지 않습니다.",
+        "共声明 %d 项权限": "권한 %d개 선언됨",
+        "文件关联设置失败": "파일 연결 설정 실패",
+        "一键改名失败": "이름 변경 실패",
+        "名称为空, 已取消": "이름이 비어 있어 취소했습니다",
+        "文件名已经是目标名称，无需修改": "이미 같은 이름입니다",
+        "文件名已经是该名称，无需修改": "이미 같은 이름입니다",
+        "文件扩展名已经是 .apk，无需修改": "확장자가 이미 .apk입니다",
+        "当前 APK 没有可导出的图标": "이 APK에는 내보낼 아이콘이 없습니다",
+        "自定义文件名": "파일 이름 직접 지정",
+        "只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK":
+            "APK 서명·권한·난독화 정보 보기 전용",
+    },
+}
+
+_I18N["fr"] = {
+    '设置': 'Paramètres',
+    '自定义命名': 'Nom personnalisé',
+    '按应用名命名': "Utiliser le nom de l'app",
+    '改回 .apk': 'Rétablir .apk',
+    '导出图标': "Exporter l'icône",
+    '复制全部': 'Tout copier',
+    '打开 APK': 'Ouvrir un APK',
+    '导出报告': 'Exporter le rapport',
+    '未选择文件': 'Aucun fichier sélectionné',
+    '点击「打开 APK」或双击 .apk 文件': 'Cliquez sur « Ouvrir un APK » ou double-cliquez un fichier .apk',
+    '基本信息': 'Informations',
+    '查壳 / 清单': 'Packer / Manifeste',
+    '权限列表': 'Permissions',
+    '签名 / 校验': 'Signature',
+    '解析失败': "Échec de l'analyse",
+    '文件可能不是有效的 APK': "Ce fichier n'est peut-être pas un APK valide",
+    '还没有加载任何 APK': 'Aucun APK chargé',
+    '拖进来的不是文件': "L'élément déposé n'est pas un fichier",
+    ' 1. 主题颜色 ': ' 1. Couleur du thème ',
+    ' 2. 深浅色自动切换 ': ' 2. Clair/sombre auto ',
+    ' 3. 关联格式 ': ' 3. Association de fichiers ',
+    ' 4. 语言 ': ' 4. Langue ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'Appliqué immédiatement. En mode automatique, la couleur choisie est mémorisée pour le mode actuel (sombre/clair).',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'Suivre le mode sombre / clair de Windows',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': "Activé : les deux couleurs ci-dessous s'appliquent automatiquement ; désactivé : la couleur choisie ci-dessus.",
+    '深色时使用': 'En mode sombre',
+    '浅色时使用': 'En mode clair',
+    '不关联任何格式（恢复系统默认）': 'Ne rien associer (rétablir le défaut Windows)',
+    '只关联 .apk（最保守）': 'Uniquement .apk (le plus prudent)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': 'Associer .apk et .1 (APK renommés)',
+    '关闭': 'Fermer',
+    '关联设置': 'Association de fichiers',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': "Note : Windows se base sur la dernière extension, donc x.apk.1 passe par .1.\nNe rien associer : retire la reprise de .apk / .0~.9 (une autre appli .apk est restaurée, sinon Windows demande).\nUniquement .apk : le plus sûr, ne touche jamais .1, mais xxx.apk.1 ne s'ouvre pas par double-clic.\nAssocier .1 : un répartiteur vérifie le nom et le contenu ; .0~.9 est repris temporairement puis restauré à la désinstallation.",
+    '经典米色': 'Beige classique',
+    '经典深空蓝': 'Bleu profond classique',
+    '清爽工程蓝': 'Bleu clair',
+    '护眼深色': 'Sombre reposant',
+    '低饱和青灰': 'Sarcelle atténuée',
+    '琥珀暖橙': 'Ambre chaud',
+    '淡紫科技': 'Lilas tech',
+    '应用名称': "Nom de l'app",
+    '默认名称': 'Nom par défaut',
+    '版本名 versionName': 'Nom de version',
+    '版本号 versionCode': 'Code de version',
+    '包名': 'Package',
+    '应用名多语言': 'Noms localisés',
+    '入口 Application': 'Classe Application',
+    '启动 Activity': 'Activité de lancement',
+    '图标文件': "Fichier d'icône",
+    '自适应图标': 'Icône adaptative',
+    'ABI 架构': 'ABI',
+    'SDK 版本': 'Version du SDK',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'Taille du fichier',
+    '文件 MD5': 'MD5 du fichier',
+    '文件 SHA-1': 'SHA-1 du fichier',
+    '文件 SHA-256': 'SHA-256 du fichier',
+    '签名方案': 'Schéma de signature',
+    '证书主体 Subject': 'Subject du certificat',
+    '颁发者 Issuer': 'Émetteur',
+    '序列号 Serial': 'Numéro de série',
+    '签名算法': 'Algorithme de signature',
+    '生效时间': 'Valide depuis',
+    '到期时间': "Valide jusqu'à",
+    '证书 MD5': 'MD5 du certificat',
+    '证书 SHA-1': 'SHA-1 du certificat',
+    '证书 SHA-256': 'SHA-256 du certificat',
+    '公钥 SHA-256': 'SHA-256 de la clé publique',
+    '查壳结论': 'Verdict packer',
+    '伪加固警告': 'Alerte faux durcissement',
+    '重签名检测': 'Détection de re-signature',
+    '正在解析…': 'Analyse…',
+    '正在更新文件关联，请稍候…': 'Mise à jour des associations, veuillez patienter…',
+    '正在更新文件关联…': 'Mise à jour des associations…',
+    '更新超时：可能被安全软件或外壳卡住了': 'Délai dépassé — un logiciel de sécurité bloque peut-être',
+    '正在关闭 APK INFO VIEWER…': "Fermeture d'APK INFO VIEWER…",
+    '卸载': 'Désinstaller',
+    '取消': 'Annuler',
+    '确定': 'OK',
+    '安装': 'Installer',
+    '安装完成': 'Installation terminée',
+    '安装失败': "Échec de l'installation",
+    '浏览…': 'Parcourir…',
+    '请填写安装位置': "Indiquez le dossier d'installation",
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': "v%s    ·    Lecture seule : signature / permissions / packer. N'installe ni n'exécute l'APK.",
+    '共声明 %d 项权限': '%d permissions déclarées',
+    '文件关联设置失败': "Échec de la définition de l'association",
+    '一键改名失败': 'Échec du renommage',
+    '名称为空, 已取消': 'Nom vide, annulé',
+    '文件名已经是目标名称，无需修改': 'Le fichier porte déjà ce nom',
+    '文件名已经是该名称，无需修改': 'Le fichier porte déjà ce nom',
+    '文件扩展名已经是 .apk，无需修改': "L'extension est déjà .apk",
+    '当前 APK 没有可导出的图标': 'Aucune icône exportable dans cet APK',
+    '自定义文件名': 'Nom de fichier personnalisé',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': "Lecture seule : signature / permissions / packer de l'APK",
+}
+_I18N["de"] = {
+    '设置': 'Einstellungen',
+    '自定义命名': 'Eigener Name',
+    '按应用名命名': 'App-Namen verwenden',
+    '改回 .apk': '.apk wiederherstellen',
+    '导出图标': 'Symbol exportieren',
+    '复制全部': 'Alles kopieren',
+    '打开 APK': 'APK öffnen',
+    '导出报告': 'Bericht exportieren',
+    '未选择文件': 'Keine Datei gewählt',
+    '点击「打开 APK」或双击 .apk 文件': '„APK öffnen“ klicken oder eine .apk-Datei doppelklicken',
+    '基本信息': 'Basisinfo',
+    '查壳 / 清单': 'Packer / Manifest',
+    '权限列表': 'Berechtigungen',
+    '签名 / 校验': 'Signatur',
+    '解析失败': 'Analyse fehlgeschlagen',
+    '文件可能不是有效的 APK': 'Diese Datei ist evtl. keine gültige APK',
+    '还没有加载任何 APK': 'Noch keine APK geladen',
+    '拖进来的不是文件': 'Das Element ist keine Datei',
+    ' 1. 主题颜色 ': ' 1. Themenfarbe ',
+    ' 2. 深浅色自动切换 ': ' 2. Autom. hell/dunkel ',
+    ' 3. 关联格式 ': ' 3. Dateizuordnung ',
+    ' 4. 语言 ': ' 4. Sprache ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'Sofort wirksam. Bei Systemfolge wird die Farbe für den aktuellen Modus (dunkel/hell) gespeichert.',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'Windows-Hell/Dunkel-Modus automatisch folgen',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'Ein: die zwei Farben unten wechseln automatisch; aus: die oben gewählte Farbe gilt.',
+    '深色时使用': 'Im Dunkelmodus',
+    '浅色时使用': 'Im Hellmodus',
+    '不关联任何格式（恢复系统默认）': 'Nichts zuordnen (Windows-Standard wiederherstellen)',
+    '只关联 .apk（最保守）': 'Nur .apk (am sichersten)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': '.apk und .1 zuordnen (umbenannte APKs)',
+    '关闭': 'Schließen',
+    '关联设置': 'Dateizuordnung',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': 'Hinweis: Windows nutzt die letzte Endung, x.apk.1 läuft also über .1.\nNichts zuordnen: hebt die Übernahme von .apk / .0~.9 auf (eine andere .apk-App wird wiederhergestellt, sonst fragt Windows).\nNur .apk: am sichersten, fasst .1 nie an, aber xxx.apk.1 öffnet nicht per Doppelklick.\n.1 zuordnen: ein Dispatcher prüft Name und Inhalt; .0~.9 wird vorübergehend übernommen und beim Deinstallieren zurückgesetzt.',
+    '经典米色': 'Beige klassisch',
+    '经典深空蓝': 'Tiefblau klassisch',
+    '清爽工程蓝': 'Frisches Blau',
+    '护眼深色': 'Augenschonend dunkel',
+    '低饱和青灰': 'Gedämpftes Türkis',
+    '琥珀暖橙': 'Warmes Amber',
+    '淡紫科技': 'Flieder-Tech',
+    '应用名称': 'App-Name',
+    '默认名称': 'Standardname',
+    '版本名 versionName': 'Versionsname',
+    '版本号 versionCode': 'Versionscode',
+    '包名': 'Paket',
+    '应用名多语言': 'Lokalisierte Namen',
+    '入口 Application': 'Application-Klasse',
+    '启动 Activity': 'Start-Activity',
+    '图标文件': 'Symboldatei',
+    '自适应图标': 'Adaptives Symbol',
+    'ABI 架构': 'ABIs',
+    'SDK 版本': 'SDK-Version',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'Dateigröße',
+    '文件 MD5': 'Datei-MD5',
+    '文件 SHA-1': 'Datei-SHA-1',
+    '文件 SHA-256': 'Datei-SHA-256',
+    '签名方案': 'Signaturschema',
+    '证书主体 Subject': 'Zertifikat-Subject',
+    '颁发者 Issuer': 'Aussteller',
+    '序列号 Serial': 'Seriennummer',
+    '签名算法': 'Signaturalgorithmus',
+    '生效时间': 'Gültig ab',
+    '到期时间': 'Gültig bis',
+    '证书 MD5': 'Zertifikat-MD5',
+    '证书 SHA-1': 'Zertifikat-SHA-1',
+    '证书 SHA-256': 'Zertifikat-SHA-256',
+    '公钥 SHA-256': 'Public-Key-SHA-256',
+    '查壳结论': 'Packer-Urteil',
+    '伪加固警告': 'Falsch-Hardening-Warnung',
+    '重签名检测': 'Re-Signatur-Erkennung',
+    '正在解析…': 'Analysiere…',
+    '正在更新文件关联，请稍候…': 'Dateizuordnungen werden aktualisiert, bitte warten…',
+    '正在更新文件关联…': 'Dateizuordnungen werden aktualisiert…',
+    '更新超时：可能被安全软件或外壳卡住了': 'Zeitüberschreitung — evtl. blockiert Sicherheitssoftware',
+    '正在关闭 APK INFO VIEWER…': 'APK INFO VIEWER wird beendet…',
+    '卸载': 'Deinstallieren',
+    '取消': 'Abbrechen',
+    '确定': 'OK',
+    '安装': 'Installieren',
+    '安装完成': 'Installation abgeschlossen',
+    '安装失败': 'Installation fehlgeschlagen',
+    '浏览…': 'Durchsuchen…',
+    '请填写安装位置': 'Bitte Installationsordner angeben',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'v%s    ·    Nur Lesen: Signatur / Berechtigungen / Packer. Installiert oder startet die APK nicht.',
+    '共声明 %d 项权限': '%d Berechtigungen deklariert',
+    '文件关联设置失败': 'Dateizuordnung fehlgeschlagen',
+    '一键改名失败': 'Umbenennen fehlgeschlagen',
+    '名称为空, 已取消': 'Name leer, abgebrochen',
+    '文件名已经是目标名称，无需修改': 'Die Datei hat bereits diesen Namen',
+    '文件名已经是该名称，无需修改': 'Die Datei hat bereits diesen Namen',
+    '文件扩展名已经是 .apk，无需修改': 'Die Endung ist bereits .apk',
+    '当前 APK 没有可导出的图标': 'Diese APK hat kein exportierbares Symbol',
+    '自定义文件名': 'Eigener Dateiname',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'Nur Lesen: Signatur / Berechtigungen / Packer',
+}
+_I18N["es"] = {
+    '设置': 'Configuración',
+    '自定义命名': 'Nombre personalizado',
+    '按应用名命名': 'Usar nombre de la app',
+    '改回 .apk': 'Restaurar .apk',
+    '导出图标': 'Exportar icono',
+    '复制全部': 'Copiar todo',
+    '打开 APK': 'Abrir APK',
+    '导出报告': 'Exportar informe',
+    '未选择文件': 'Ningún archivo seleccionado',
+    '点击「打开 APK」或双击 .apk 文件': 'Pulsa «Abrir APK» o haz doble clic en un archivo .apk',
+    '基本信息': 'Información básica',
+    '查壳 / 清单': 'Packer / Manifiesto',
+    '权限列表': 'Permisos',
+    '签名 / 校验': 'Firma',
+    '解析失败': 'Error al analizar',
+    '文件可能不是有效的 APK': 'Puede que este archivo no sea un APK válido',
+    '还没有加载任何 APK': 'Aún no hay APK cargado',
+    '拖进来的不是文件': 'El elemento no es un archivo',
+    ' 1. 主题颜色 ': ' 1. Color del tema ',
+    ' 2. 深浅色自动切换 ': ' 2. Claro/oscuro auto ',
+    ' 3. 关联格式 ': ' 3. Asociación de archivos ',
+    ' 4. 语言 ': ' 4. Idioma ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'Se aplica al instante. Con seguimiento del sistema, el color elegido se guarda para el modo actual (oscuro/claro).',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'Seguir el modo oscuro/claro de Windows',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'Activado: los dos colores de abajo cambian solos; desactivado: se usa el color de arriba.',
+    '深色时使用': 'En modo oscuro',
+    '浅色时使用': 'En modo claro',
+    '不关联任何格式（恢复系统默认）': 'No asociar nada (restaurar predeterminado de Windows)',
+    '只关联 .apk（最保守）': 'Solo .apk (lo más prudente)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': 'Asociar .apk y .1 (APK renombrados)',
+    '关闭': 'Cerrar',
+    '关联设置': 'Asociación de archivos',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': 'Nota: Windows usa la última extensión, así que x.apk.1 pasa por .1.\nNo asociar: quita la toma de .apk / .0~.9 (se restaura otra app .apk; si no, Windows pregunta).\nSolo .apk: lo más seguro, nunca toca .1, pero xxx.apk.1 no abre con doble clic.\nAsociar .1: un despachador comprueba nombre y contenido; .0~.9 se toma temporalmente y se restaura al desinstalar.',
+    '经典米色': 'Beige clásico',
+    '经典深空蓝': 'Azul profundo clásico',
+    '清爽工程蓝': 'Azul claro',
+    '护眼深色': 'Oscuro descanso',
+    '低饱和青灰': 'Turquesa apagado',
+    '琥珀暖橙': 'Ámbar cálido',
+    '淡紫科技': 'Lila tech',
+    '应用名称': 'Nombre de la app',
+    '默认名称': 'Nombre predeterminado',
+    '版本名 versionName': 'Nombre de versión',
+    '版本号 versionCode': 'Código de versión',
+    '包名': 'Paquete',
+    '应用名多语言': 'Nombres localizados',
+    '入口 Application': 'Clase Application',
+    '启动 Activity': 'Activity de inicio',
+    '图标文件': 'Archivo de icono',
+    '自适应图标': 'Icono adaptativo',
+    'ABI 架构': 'ABIs',
+    'SDK 版本': 'Versión del SDK',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'Tamaño del archivo',
+    '文件 MD5': 'MD5 del archivo',
+    '文件 SHA-1': 'SHA-1 del archivo',
+    '文件 SHA-256': 'SHA-256 del archivo',
+    '签名方案': 'Esquema de firma',
+    '证书主体 Subject': 'Subject del certificado',
+    '颁发者 Issuer': 'Emisor',
+    '序列号 Serial': 'Número de serie',
+    '签名算法': 'Algoritmo de firma',
+    '生效时间': 'Válido desde',
+    '到期时间': 'Válido hasta',
+    '证书 MD5': 'MD5 del certificado',
+    '证书 SHA-1': 'SHA-1 del certificado',
+    '证书 SHA-256': 'SHA-256 del certificado',
+    '公钥 SHA-256': 'SHA-256 de clave pública',
+    '查壳结论': 'Veredicto de packer',
+    '伪加固警告': 'Aviso de falso hardening',
+    '重签名检测': 'Detección de re-firma',
+    '正在解析…': 'Analizando…',
+    '正在更新文件关联，请稍候…': 'Actualizando asociaciones, espera…',
+    '正在更新文件关联…': 'Actualizando asociaciones…',
+    '更新超时：可能被安全软件或外壳卡住了': 'Tiempo agotado — puede que un antivirus lo bloquee',
+    '正在关闭 APK INFO VIEWER…': 'Cerrando APK INFO VIEWER…',
+    '卸载': 'Desinstalar',
+    '取消': 'Cancelar',
+    '确定': 'Aceptar',
+    '安装': 'Instalar',
+    '安装完成': 'Instalación completada',
+    '安装失败': 'Error de instalación',
+    '浏览…': 'Examinar…',
+    '请填写安装位置': 'Indica la carpeta de instalación',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'v%s    ·    Solo lectura: firma / permisos / packer. No instala ni ejecuta el APK.',
+    '共声明 %d 项权限': '%d permisos declarados',
+    '文件关联设置失败': 'Error al definir la asociación',
+    '一键改名失败': 'Error al renombrar',
+    '名称为空, 已取消': 'Nombre vacío, cancelado',
+    '文件名已经是目标名称，无需修改': 'El archivo ya tiene ese nombre',
+    '文件名已经是该名称，无需修改': 'El archivo ya tiene ese nombre',
+    '文件扩展名已经是 .apk，无需修改': 'La extensión ya es .apk',
+    '当前 APK 没有可导出的图标': 'Este APK no tiene icono exportable',
+    '自定义文件名': 'Nombre de archivo personalizado',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'Solo lectura: firma / permisos / packer',
+}
+_I18N["pt"] = {
+    '设置': 'Configurações',
+    '自定义命名': 'Nome personalizado',
+    '按应用名命名': 'Usar nome do app',
+    '改回 .apk': 'Restaurar .apk',
+    '导出图标': 'Exportar ícone',
+    '复制全部': 'Copiar tudo',
+    '打开 APK': 'Abrir APK',
+    '导出报告': 'Exportar relatório',
+    '未选择文件': 'Nenhum arquivo selecionado',
+    '点击「打开 APK」或双击 .apk 文件': 'Clique em «Abrir APK» ou dê dois cliques num arquivo .apk',
+    '基本信息': 'Informações básicas',
+    '查壳 / 清单': 'Packer / Manifesto',
+    '权限列表': 'Permissões',
+    '签名 / 校验': 'Assinatura',
+    '解析失败': 'Falha na análise',
+    '文件可能不是有效的 APK': 'Talvez este arquivo não seja um APK válido',
+    '还没有加载任何 APK': 'Nenhum APK carregado',
+    '拖进来的不是文件': 'O item não é um arquivo',
+    ' 1. 主题颜色 ': ' 1. Cor do tema ',
+    ' 2. 深浅色自动切换 ': ' 2. Claro/escuro automático ',
+    ' 3. 关联格式 ': ' 3. Associação de arquivos ',
+    ' 4. 语言 ': ' 4. Idioma ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'Aplica na hora. Com o modo automático, a cor escolhida é salva para o modo atual (escuro/claro).',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'Seguir o modo escuro/claro do Windows',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'Ligado: as duas cores abaixo alternam sozinhas; desligado: usa a cor escolhida acima.',
+    '深色时使用': 'No modo escuro',
+    '浅色时使用': 'No modo claro',
+    '不关联任何格式（恢复系统默认）': 'Não associar nada (restaurar o padrão do Windows)',
+    '只关联 .apk（最保守）': 'Somente .apk (o mais seguro)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': 'Associar .apk e .1 (APKs renomeados)',
+    '关闭': 'Fechar',
+    '关联设置': 'Associação de arquivos',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': 'Nota: o Windows usa a última extensão, então x.apk.1 passa por .1.\nNão associar: remove a posse de .apk / .0~.9 (outro app .apk é restaurado; senão o Windows pergunta).\nSomente .apk: o mais seguro, nunca toca .1, mas xxx.apk.1 não abre com duplo clique.\nAssociar .1: um dispatcher confere nome e conteúdo; .0~.9 é tomado temporariamente e restaurado ao desinstalar.',
+    '经典米色': 'Bege clássico',
+    '经典深空蓝': 'Azul profundo clássico',
+    '清爽工程蓝': 'Azul claro',
+    '护眼深色': 'Escuro descanso',
+    '低饱和青灰': 'Turquesa suave',
+    '琥珀暖橙': 'Âmbar quente',
+    '淡紫科技': 'Lilás tech',
+    '应用名称': 'Nome do app',
+    '默认名称': 'Nome padrão',
+    '版本名 versionName': 'Nome da versão',
+    '版本号 versionCode': 'Código da versão',
+    '包名': 'Pacote',
+    '应用名多语言': 'Nomes localizados',
+    '入口 Application': 'Classe Application',
+    '启动 Activity': 'Activity inicial',
+    '图标文件': 'Arquivo de ícone',
+    '自适应图标': 'Ícone adaptativo',
+    'ABI 架构': 'ABIs',
+    'SDK 版本': 'Versão do SDK',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'Tamanho do arquivo',
+    '文件 MD5': 'MD5 do arquivo',
+    '文件 SHA-1': 'SHA-1 do arquivo',
+    '文件 SHA-256': 'SHA-256 do arquivo',
+    '签名方案': 'Esquema de assinatura',
+    '证书主体 Subject': 'Subject do certificado',
+    '颁发者 Issuer': 'Emissor',
+    '序列号 Serial': 'Número de série',
+    '签名算法': 'Algoritmo de assinatura',
+    '生效时间': 'Válido de',
+    '到期时间': 'Válido até',
+    '证书 MD5': 'MD5 do certificado',
+    '证书 SHA-1': 'SHA-1 do certificado',
+    '证书 SHA-256': 'SHA-256 do certificado',
+    '公钥 SHA-256': 'SHA-256 da chave pública',
+    '查壳结论': 'Veredito de packer',
+    '伪加固警告': 'Aviso de falso hardening',
+    '重签名检测': 'Detecção de re-assinatura',
+    '正在解析…': 'Analisando…',
+    '正在更新文件关联，请稍候…': 'Atualizando associações, aguarde…',
+    '正在更新文件关联…': 'Atualizando associações…',
+    '更新超时：可能被安全软件或外壳卡住了': 'Tempo esgotado — um antivírus pode estar bloqueando',
+    '正在关闭 APK INFO VIEWER…': 'Fechando APK INFO VIEWER…',
+    '卸载': 'Desinstalar',
+    '取消': 'Cancelar',
+    '确定': 'OK',
+    '安装': 'Instalar',
+    '安装完成': 'Instalação concluída',
+    '安装失败': 'Falha na instalação',
+    '浏览…': 'Procurar…',
+    '请填写安装位置': 'Informe a pasta de instalação',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'v%s    ·    Somente leitura: assinatura / permissões / packer. Não instala nem executa o APK.',
+    '共声明 %d 项权限': '%d permissões declaradas',
+    '文件关联设置失败': 'Falha ao definir a associação',
+    '一键改名失败': 'Falha ao renomear',
+    '名称为空, 已取消': 'Nome vazio, cancelado',
+    '文件名已经是目标名称，无需修改': 'O arquivo já tem esse nome',
+    '文件名已经是该名称，无需修改': 'O arquivo já tem esse nome',
+    '文件扩展名已经是 .apk，无需修改': 'A extensão já é .apk',
+    '当前 APK 没有可导出的图标': 'Este APK não tem ícone exportável',
+    '自定义文件名': 'Nome de arquivo personalizado',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'Somente leitura: assinatura / permissões / packer',
+}
+
+_I18N["ru"] = {
+    '设置': 'Настройки',
+    '自定义命名': 'Своё имя',
+    '按应用名命名': 'По имени приложения',
+    '改回 .apk': 'Вернуть .apk',
+    '导出图标': 'Экспорт значка',
+    '复制全部': 'Копировать всё',
+    '打开 APK': 'Открыть APK',
+    '导出报告': 'Экспорт отчёта',
+    '未选择文件': 'Файл не выбран',
+    '点击「打开 APK」或双击 .apk 文件': 'Нажмите «Открыть APK» или дважды щёлкните файл .apk',
+    '基本信息': 'Основное',
+    '查壳 / 清单': 'Упаковщик / манифест',
+    '权限列表': 'Разрешения',
+    '签名 / 校验': 'Подпись',
+    '解析失败': 'Ошибка разбора',
+    '文件可能不是有效的 APK': 'Возможно, это не настоящий APK',
+    '还没有加载任何 APK': 'APK ещё не загружен',
+    '拖进来的不是文件': 'Перетащенный объект не является файлом',
+    ' 1. 主题颜色 ': ' 1. Цвет темы ',
+    ' 2. 深浅色自动切换 ': ' 2. Авто свет/тьма ',
+    ' 3. 关联格式 ': ' 3. Сопоставление файлов ',
+    ' 4. 语言 ': ' 4. Язык ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'Применяется сразу. В режиме следования выбор сохраняется для текущего режима (тёмный/светлый).',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'Следовать тёмной/светлой теме Windows',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'Вкл.: две схемы ниже переключаются сами; выкл.: используется выбранная выше.',
+    '深色时使用': 'В тёмном режиме',
+    '浅色时使用': 'В светлом режиме',
+    '不关联任何格式（恢复系统默认）': 'Не связывать ничего (вернуть по умолчанию Windows)',
+    '只关联 .apk（最保守）': 'Только .apk (самый безопасный)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': 'Связать .apk и .1 (переименованные APK)',
+    '关闭': 'Закрыть',
+    '关联设置': 'Сопоставление файлов',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': 'Примечание: Windows смотрит последнее расширение, поэтому x.apk.1 идёт через .1.\nНе связывать: снимает перехват .apk / .0~.9 (другое приложение .apk восстанавливается, иначе Windows спросит).\nТолько .apk: безопаснее всего, .1 не трогает, но xxx.apk.1 не откроется двойным щелчком.\nСвязать .1: диспетчер проверяет имя и содержимое; .0~.9 перехватывается временно и возвращается при удалении.',
+    '经典米色': 'Классический беж',
+    '经典深空蓝': 'Классический синий',
+    '清爽工程蓝': 'Свежий синий',
+    '护眼深色': 'Тёмная для глаз',
+    '低饱和青灰': 'Приглушённый бирюзовый',
+    '琥珀暖橙': 'Тёплый янтарь',
+    '淡紫科技': 'Лиловый тех',
+    '应用名称': 'Имя приложения',
+    '默认名称': 'Имя по умолчанию',
+    '版本名 versionName': 'Имя версии',
+    '版本号 versionCode': 'Код версии',
+    '包名': 'Пакет',
+    '应用名多语言': 'Локализованные имена',
+    '入口 Application': 'Класс Application',
+    '启动 Activity': 'Стартовая Activity',
+    '图标文件': 'Файл значка',
+    '自适应图标': 'Адаптивный значок',
+    'ABI 架构': 'ABI',
+    'SDK 版本': 'Версия SDK',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'Размер файла',
+    '文件 MD5': 'MD5 файла',
+    '文件 SHA-1': 'SHA-1 файла',
+    '文件 SHA-256': 'SHA-256 файла',
+    '签名方案': 'Схема подписи',
+    '证书主体 Subject': 'Subject сертификата',
+    '颁发者 Issuer': 'Издатель',
+    '序列号 Serial': 'Серийный номер',
+    '签名算法': 'Алгоритм подписи',
+    '生效时间': 'Действует с',
+    '到期时间': 'Действует до',
+    '证书 MD5': 'MD5 сертификата',
+    '证书 SHA-1': 'SHA-1 сертификата',
+    '证书 SHA-256': 'SHA-256 сертификата',
+    '公钥 SHA-256': 'SHA-256 открытого ключа',
+    '查壳结论': 'Вердикт упаковщика',
+    '伪加固警告': 'Признак ложного усиления',
+    '重签名检测': 'Обнаружение переподписи',
+    '正在解析…': 'Разбор…',
+    '正在更新文件关联，请稍候…': 'Обновление сопоставлений, подождите…',
+    '正在更新文件关联…': 'Обновление сопоставлений…',
+    '更新超时：可能被安全软件或外壳卡住了': 'Тайм-аут — возможно, блокирует антивирус',
+    '正在关闭 APK INFO VIEWER…': 'Закрытие APK INFO VIEWER…',
+    '卸载': 'Удалить',
+    '取消': 'Отмена',
+    '确定': 'ОК',
+    '安装': 'Установить',
+    '安装完成': 'Установка завершена',
+    '安装失败': 'Ошибка установки',
+    '浏览…': 'Обзор…',
+    '请填写安装位置': 'Укажите папку установки',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'v%s    ·    Только чтение: подпись / разрешения / упаковка. APK не устанавливается и не запускается.',
+    '共声明 %d 项权限': 'Объявлено разрешений: %d',
+    '文件关联设置失败': 'Не удалось задать сопоставление',
+    '一键改名失败': 'Не удалось переименовать',
+    '名称为空, 已取消': 'Имя пустое, отменено',
+    '文件名已经是目标名称，无需修改': 'У файла уже такое имя',
+    '文件名已经是该名称，无需修改': 'У файла уже такое имя',
+    '文件扩展名已经是 .apk，无需修改': 'Расширение уже .apk',
+    '当前 APK 没有可导出的图标': 'В этом APK нет значка для экспорта',
+    '自定义文件名': 'Своё имя файла',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'Только чтение: подпись / разрешения / упаковка',
+}
+_I18N["it"] = {
+    '设置': 'Impostazioni',
+    '自定义命名': 'Nome personalizzato',
+    '按应用名命名': "Usa nome dell'app",
+    '改回 .apk': 'Ripristina .apk',
+    '导出图标': 'Esporta icona',
+    '复制全部': 'Copia tutto',
+    '打开 APK': 'Apri APK',
+    '导出报告': 'Esporta report',
+    '未选择文件': 'Nessun file selezionato',
+    '点击「打开 APK」或双击 .apk 文件': 'Premi «Apri APK» o fai doppio clic su un file .apk',
+    '基本信息': 'Informazioni di base',
+    '查壳 / 清单': 'Packer / Manifesto',
+    '权限列表': 'Permessi',
+    '签名 / 校验': 'Firma',
+    '解析失败': 'Analisi non riuscita',
+    '文件可能不是有效的 APK': 'Forse questo file non è un APK valido',
+    '还没有加载任何 APK': 'Nessun APK caricato',
+    '拖进来的不是文件': "L'elemento trascinato non è un file",
+    ' 1. 主题颜色 ': ' 1. Colore del tema ',
+    ' 2. 深浅色自动切换 ': ' 2. Chiaro/scuro auto ',
+    ' 3. 关联格式 ': ' 3. Associazione file ',
+    ' 4. 语言 ': ' 4. Lingua ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'Si applica subito. Con il modo automatico il colore scelto viene salvato per il modo attuale (scuro/chiaro).',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'Segui il modo scuro/chiaro di Windows',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'Attivo: i due colori sotto si alternano da soli; disattivo: si usa il colore scelto sopra.',
+    '深色时使用': 'In modalità scura',
+    '浅色时使用': 'In modalità chiara',
+    '不关联任何格式（恢复系统默认）': 'Non associare nulla (ripristina il default di Windows)',
+    '只关联 .apk（最保守）': 'Solo .apk (il più prudente)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': 'Associa .apk e .1 (APK rinominati)',
+    '关闭': 'Chiudi',
+    '关联设置': 'Associazione file',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': "Nota: Windows usa l'ultima estensione, quindi x.apk.1 passa da .1.\nNon associare: rimuove la presa su .apk / .0~.9 (un'altra app .apk viene ripristinata, altrimenti Windows chiede).\nSolo .apk: il più sicuro, non tocca mai .1, ma xxx.apk.1 non si apre col doppio clic.\nAssocia .1: un dispatcher controlla nome e contenuto; .0~.9 viene preso temporaneamente e ripristinato alla disinstallazione.",
+    '经典米色': 'Beige classico',
+    '经典深空蓝': 'Blu profondo classico',
+    '清爽工程蓝': 'Blu fresco',
+    '护眼深色': 'Scuro riposante',
+    '低饱和青灰': 'Turchese smorzato',
+    '琥珀暖橙': 'Ambra calda',
+    '淡紫科技': 'Lilla tech',
+    '应用名称': 'Nome app',
+    '默认名称': 'Nome predefinito',
+    '版本名 versionName': 'Nome versione',
+    '版本号 versionCode': 'Codice versione',
+    '包名': 'Pacchetto',
+    '应用名多语言': 'Nomi localizzati',
+    '入口 Application': 'Classe Application',
+    '启动 Activity': 'Activity di avvio',
+    '图标文件': 'File icona',
+    '自适应图标': 'Icona adattiva',
+    'ABI 架构': 'ABI',
+    'SDK 版本': 'Versione SDK',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'Dimensione file',
+    '文件 MD5': 'MD5 file',
+    '文件 SHA-1': 'SHA-1 file',
+    '文件 SHA-256': 'SHA-256 file',
+    '签名方案': 'Schema di firma',
+    '证书主体 Subject': 'Subject certificato',
+    '颁发者 Issuer': 'Emittente',
+    '序列号 Serial': 'Numero di serie',
+    '签名算法': 'Algoritmo di firma',
+    '生效时间': 'Valido da',
+    '到期时间': 'Valido fino',
+    '证书 MD5': 'MD5 certificato',
+    '证书 SHA-1': 'SHA-1 certificato',
+    '证书 SHA-256': 'SHA-256 certificato',
+    '公钥 SHA-256': 'SHA-256 chiave pubblica',
+    '查壳结论': 'Verdetto packer',
+    '伪加固警告': 'Avviso falso hardening',
+    '重签名检测': 'Rilevamento ri-firma',
+    '正在解析…': 'Analisi…',
+    '正在更新文件关联，请稍候…': 'Aggiornamento associazioni, attendere…',
+    '正在更新文件关联…': 'Aggiornamento associazioni…',
+    '更新超时：可能被安全软件或外壳卡住了': "Tempo scaduto — forse l'antivirus blocca",
+    '正在关闭 APK INFO VIEWER…': 'Chiusura di APK INFO VIEWER…',
+    '卸载': 'Disinstalla',
+    '取消': 'Annulla',
+    '确定': 'OK',
+    '安装': 'Installa',
+    '安装完成': 'Installazione completata',
+    '安装失败': 'Installazione non riuscita',
+    '浏览…': 'Sfoglia…',
+    '请填写安装位置': 'Indica la cartella di installazione',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': "v%s    ·    Sola lettura: firma / permessi / packer. Non installa né esegue l'APK.",
+    '共声明 %d 项权限': '%d permessi dichiarati',
+    '文件关联设置失败': 'Impostazione associazione non riuscita',
+    '一键改名失败': 'Rinomina non riuscita',
+    '名称为空, 已取消': 'Nome vuoto, annullato',
+    '文件名已经是目标名称，无需修改': 'Il file ha già quel nome',
+    '文件名已经是该名称，无需修改': 'Il file ha già quel nome',
+    '文件扩展名已经是 .apk，无需修改': "L'estensione è già .apk",
+    '当前 APK 没有可导出的图标': 'Questo APK non ha icone esportabili',
+    '自定义文件名': 'Nome file personalizzato',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'Sola lettura: firma / permessi / packer',
+}
+_I18N["nl"] = {
+    '设置': 'Instellingen',
+    '自定义命名': 'Eigen naam',
+    '按应用名命名': 'App-naam gebruiken',
+    '改回 .apk': '.apk herstellen',
+    '导出图标': 'Pictogram exporteren',
+    '复制全部': 'Alles kopiëren',
+    '打开 APK': 'APK openen',
+    '导出报告': 'Rapport exporteren',
+    '未选择文件': 'Geen bestand gekozen',
+    '点击「打开 APK」或双击 .apk 文件': "Klik op 'APK openen' of dubbelklik een .apk-bestand",
+    '基本信息': 'Basisinfo',
+    '查壳 / 清单': 'Packer / Manifest',
+    '权限列表': 'Machtigingen',
+    '签名 / 校验': 'Handtekening',
+    '解析失败': 'Parsen mislukt',
+    '文件可能不是有效的 APK': 'Dit bestand is mogelijk geen geldige APK',
+    '还没有加载任何 APK': 'Nog geen APK geladen',
+    '拖进来的不是文件': 'Het gesleepte item is geen bestand',
+    ' 1. 主题颜色 ': ' 1. Themakleur ',
+    ' 2. 深浅色自动切换 ': ' 2. Auto licht/donker ',
+    ' 3. 关联格式 ': ' 3. Bestandskoppeling ',
+    ' 4. 语言 ': ' 4. Taal ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'Direct toegepast. Bij systeemvolgen wordt de kleur opgeslagen voor de huidige modus (donker/licht).',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'Volg de donkere/lichte modus van Windows',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'Aan: de twee kleuren hieronder wisselen automatisch; uit: de kleur hierboven geldt.',
+    '深色时使用': 'In donkere modus',
+    '浅色时使用': 'In lichte modus',
+    '不关联任何格式（恢复系统默认）': 'Niets koppelen (Windows-standaard herstellen)',
+    '只关联 .apk（最保守）': 'Alleen .apk (veiligst)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': ".apk en .1 koppelen (hernoemde APK's)",
+    '关闭': 'Sluiten',
+    '关联设置': 'Bestandskoppeling',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': 'Let op: Windows kijkt naar de laatste extensie, dus x.apk.1 gaat via .1.\nNiets koppelen: haalt de overname van .apk / .0~.9 weg (een andere .apk-app wordt hersteld, anders vraagt Windows).\nAlleen .apk: veiligst, raakt .1 nooit, maar xxx.apk.1 opent niet met dubbelklik.\n.1 koppelen: een dispatcher controleert naam en inhoud; .0~.9 wordt tijdelijk overgenomen en bij verwijderen teruggezet.',
+    '经典米色': 'Klassiek beige',
+    '经典深空蓝': 'Klassiek diepblauw',
+    '清爽工程蓝': 'Fris blauw',
+    '护眼深色': 'Rustgevend donker',
+    '低饱和青灰': 'Gedempt teal',
+    '琥珀暖橙': 'Warm amber',
+    '淡紫科技': 'Lila tech',
+    '应用名称': 'App-naam',
+    '默认名称': 'Standaardnaam',
+    '版本名 versionName': 'Versienaam',
+    '版本号 versionCode': 'Versiecode',
+    '包名': 'Pakket',
+    '应用名多语言': 'Gelokaliseerde namen',
+    '入口 Application': 'Application-klasse',
+    '启动 Activity': 'Start-Activity',
+    '图标文件': 'Pictogrambestand',
+    '自适应图标': 'Adaptief pictogram',
+    'ABI 架构': "ABI's",
+    'SDK 版本': 'SDK-versie',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'Bestandsgrootte',
+    '文件 MD5': 'Bestands-MD5',
+    '文件 SHA-1': 'Bestands-SHA-1',
+    '文件 SHA-256': 'Bestands-SHA-256',
+    '签名方案': 'Handtekeningenschema',
+    '证书主体 Subject': 'Certificaat-Subject',
+    '颁发者 Issuer': 'Uitgever',
+    '序列号 Serial': 'Serienummer',
+    '签名算法': 'Handtekeningalgoritme',
+    '生效时间': 'Geldig vanaf',
+    '到期时间': 'Geldig tot',
+    '证书 MD5': 'Certificaat-MD5',
+    '证书 SHA-1': 'Certificaat-SHA-1',
+    '证书 SHA-256': 'Certificaat-SHA-256',
+    '公钥 SHA-256': 'Publieke-sleutel-SHA-256',
+    '查壳结论': 'Packer-oordeel',
+    '伪加固警告': 'Valse-hardening-warschuwing',
+    '重签名检测': 'Herondertekeningsdetectie',
+    '正在解析…': 'Parsen…',
+    '正在更新文件关联，请稍候…': 'Koppelingen bijwerken, even geduld…',
+    '正在更新文件关联…': 'Koppelingen bijwerken…',
+    '更新超时：可能被安全软件或外壳卡住了': 'Time-out — mogelijk blokkeert beveiligingssoftware',
+    '正在关闭 APK INFO VIEWER…': 'APK INFO VIEWER wordt gesloten…',
+    '卸载': 'Verwijderen',
+    '取消': 'Annuleren',
+    '确定': 'OK',
+    '安装': 'Installeren',
+    '安装完成': 'Installatie voltooid',
+    '安装失败': 'Installatie mislukt',
+    '浏览…': 'Bladeren…',
+    '请填写安装位置': 'Geef de installatiemap op',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'v%s    ·    Alleen-lezen: handtekening / machtigingen / packer. Installeert of start de APK niet.',
+    '共声明 %d 项权限': '%d machtigingen gedeclareerd',
+    '文件关联设置失败': 'Koppeling instellen mislukt',
+    '一键改名失败': 'Naam wijzigen mislukt',
+    '名称为空, 已取消': 'Naam leeg, geannuleerd',
+    '文件名已经是目标名称，无需修改': 'Het bestand heeft al die naam',
+    '文件名已经是该名称，无需修改': 'Het bestand heeft al die naam',
+    '文件扩展名已经是 .apk，无需修改': 'De extensie is al .apk',
+    '当前 APK 没有可导出的图标': 'Deze APK heeft geen exporteerbaar pictogram',
+    '自定义文件名': 'Eigen bestandsnaam',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'Alleen-lezen: handtekening / machtigingen / packer',
+}
+_I18N["hi"] = {
+    '设置': 'सेटिंग्स',
+    '自定义命名': 'कस्टम नाम',
+    '按应用名命名': 'ऐप नाम से रखें',
+    '改回 .apk': '.apk पर लौटाएँ',
+    '导出图标': 'आइकन निर्यात करें',
+    '复制全部': 'सब कॉपी करें',
+    '打开 APK': 'APK खोलें',
+    '导出报告': 'रिपोर्ट निर्यात करें',
+    '未选择文件': 'कोई फ़ाइल नहीं चुनी',
+    '点击「打开 APK」或双击 .apk 文件': '"APK खोलें" दबाएँ या .apk फ़ाइल पर डबल क्लिक करें',
+    '基本信息': 'मूल जानकारी',
+    '查壳 / 清单': 'पैकर / मैनिफ़ेस्ट',
+    '权限列表': 'अनुमतियाँ',
+    '签名 / 校验': 'हस्ताक्षर',
+    '解析失败': 'विश्लेषण विफल',
+    '文件可能不是有效的 APK': 'यह फ़ाइल मान्य APK नहीं हो सकती',
+    '还没有加载任何 APK': 'अभी कोई APK लोड नहीं हुआ',
+    '拖进来的不是文件': 'खींची गई वस्तु फ़ाइल नहीं है',
+    ' 1. 主题颜色 ': ' 1. थीम रंग ',
+    ' 2. 深浅色自动切换 ': ' 2. ऑटो लाइट/डार्क ',
+    ' 3. 关联格式 ': ' 3. फ़ाइल संबद्धता ',
+    ' 4. 语言 ': ' 4. भाषा ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'तुरंत लागू। सिस्टम फ़ॉलो के साथ चुना रंग मौजूदा मोड (डार्क/लाइट) में सहेजा जाता है।',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'Windows के डार्क/लाइट मोड का पालन करें',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'चालू: नीचे के दो रंग अपने आप बदलते हैं; बंद: ऊपर चुना रंग लागू होता है।',
+    '深色时使用': 'डार्क मोड में',
+    '浅色时使用': 'लाइट मोड में',
+    '不关联任何格式（恢复系统默认）': 'कुछ भी संबद्ध न करें (Windows डिफ़ॉल्ट बहाल करें)',
+    '只关联 .apk（最保守）': 'केवल .apk (सबसे सुरक्षित)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': '.apk और .1 संबद्ध करें (नाम बदले APK)',
+    '关闭': 'बंद करें',
+    '关联设置': 'फ़ाइल संबद्धता',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': 'नोट: Windows अंतिम एक्सटेंशन देखता है, इसलिए x.apk.1 वास्तव में .1 से जाता है।\nसंबद्ध न करें: .apk / .0~.9 पर इस ऐप का कब्ज़ा हटाता है (कोई दूसरा .apk ऐप हो तो वह बहाल होगा, वरना Windows पूछेगा)।\nकेवल .apk: सबसे सुरक्षित, .1 को कभी नहीं छूता, पर xxx.apk.1 डबल क्लिक से नहीं खुलेगा।\n.1 संबद्ध करें: डिस्पैचर नाम और सामग्री जाँचता है; .0~.9 अस्थायी रूप से लिया जाता है और अनइंस्टॉल पर बहाल होता है।',
+    '经典米色': 'क्लासिक बेज',
+    '经典深空蓝': 'क्लासिक गहरा नीला',
+    '清爽工程蓝': 'ताज़ा नीला',
+    '护眼深色': 'आँखों के लिए डार्क',
+    '低饱和青灰': 'हल्का टील',
+    '琥珀暖橙': 'गर्म एम्बर',
+    '淡紫科技': 'लीलैक टेक',
+    '应用名称': 'ऐप नाम',
+    '默认名称': 'डिफ़ॉल्ट नाम',
+    '版本名 versionName': 'संस्करण नाम',
+    '版本号 versionCode': 'संस्करण कोड',
+    '包名': 'पैकेज',
+    '应用名多语言': 'स्थानीयकृत नाम',
+    '入口 Application': 'Application क्लास',
+    '启动 Activity': 'लॉन्च Activity',
+    '图标文件': 'आइकन फ़ाइल',
+    '自适应图标': 'अडैप्टिव आइकन',
+    'ABI 架构': 'ABI',
+    'SDK 版本': 'SDK संस्करण',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'फ़ाइल आकार',
+    '文件 MD5': 'फ़ाइल MD5',
+    '文件 SHA-1': 'फ़ाइल SHA-1',
+    '文件 SHA-256': 'फ़ाइल SHA-256',
+    '签名方案': 'हस्ताक्षर योजना',
+    '证书主体 Subject': 'प्रमाणपत्र Subject',
+    '颁发者 Issuer': 'जारीकर्ता',
+    '序列号 Serial': 'क्रम संख्या',
+    '签名算法': 'हस्ताक्षर एल्गोरिदम',
+    '生效时间': 'से मान्य',
+    '到期时间': 'तक मान्य',
+    '证书 MD5': 'प्रमाणपत्र MD5',
+    '证书 SHA-1': 'प्रमाणपत्र SHA-1',
+    '证书 SHA-256': 'प्रमाणपत्र SHA-256',
+    '公钥 SHA-256': 'सार्वजनिक कुंजी SHA-256',
+    '查壳结论': 'पैकर निर्णय',
+    '伪加固警告': 'नकली हार्डनिंग चेतावनी',
+    '重签名检测': 'पुनः-हस्ताक्षर पहचान',
+    '正在解析…': 'विश्लेषण हो रहा है…',
+    '正在更新文件关联，请稍候…': 'फ़ाइल संबद्धता अपडेट हो रही है, प्रतीक्षा करें…',
+    '正在更新文件关联…': 'फ़ाइल संबद्धता अपडेट हो रही है…',
+    '更新超时：可能被安全软件或外壳卡住了': 'समय समाप्त — सुरक्षा सॉफ़्टवेयर रोक रहा हो सकता है',
+    '正在关闭 APK INFO VIEWER…': 'APK INFO VIEWER बंद हो रहा है…',
+    '卸载': 'अनइंस्टॉल',
+    '取消': 'रद्द करें',
+    '确定': 'ठीक है',
+    '安装': 'इंस्टॉल',
+    '安装完成': 'इंस्टॉल पूरा',
+    '安装失败': 'इंस्टॉल विफल',
+    '浏览…': 'ब्राउज़ करें…',
+    '请填写安装位置': 'इंस्टॉल फ़ोल्डर लिखें',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'v%s    ·    केवल पढ़ने के लिए: हस्ताक्षर / अनुमतियाँ / पैकर। APK इंस्टॉल या चलाता नहीं।',
+    '共声明 %d 项权限': '%d अनुमतियाँ घोषित',
+    '文件关联设置失败': 'फ़ाइल संबद्धता सेट नहीं हुई',
+    '一键改名失败': 'नाम बदलना विफल',
+    '名称为空, 已取消': 'नाम खाली, रद्द',
+    '文件名已经是目标名称，无需修改': 'फ़ाइल का नाम पहले से वही है',
+    '文件名已经是该名称，无需修改': 'फ़ाइल का नाम पहले से वही है',
+    '文件扩展名已经是 .apk，无需修改': 'एक्सटेंशन पहले से .apk है',
+    '当前 APK 没有可导出的图标': 'इस APK में निर्यात करने योग्य आइकन नहीं',
+    '自定义文件名': 'कस्टम फ़ाइल नाम',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'केवल पढ़ने के लिए: हस्ताक्षर / अनुमतियाँ / पैकर',
+}
+
+_I18N["ar"] = {
+    '设置': 'الإعدادات',
+    '自定义命名': 'اسم مخصص',
+    '按应用名命名': 'باسم التطبيق',
+    '改回 .apk': 'إرجاع .apk',
+    '导出图标': 'تصدير الأيقونة',
+    '复制全部': 'نسخ الكل',
+    '打开 APK': 'فتح APK',
+    '导出报告': 'تصدير التقرير',
+    '未选择文件': 'لم يتم اختيار ملف',
+    '点击「打开 APK」或双击 .apk 文件': 'اضغط «فتح APK» أو انقر نقرًا مزدوجًا على ملف .apk',
+    '基本信息': 'معلومات أساسية',
+    '查壳 / 清单': 'الحزمة / البيان',
+    '权限列表': 'الأذونات',
+    '签名 / 校验': 'التوقيع',
+    '解析失败': 'فشل التحليل',
+    '文件可能不是有效的 APK': 'قد لا يكون هذا الملف APK صالحًا',
+    '还没有加载任何 APK': 'لم يتم تحميل أي APK بعد',
+    '拖进来的不是文件': 'العنصر المسحوب ليس ملفًا',
+    ' 1. 主题颜色 ': ' 1. لون المظهر ',
+    ' 2. 深浅色自动切换 ': ' 2. تلقائي فاتح/داكن ',
+    ' 3. 关联格式 ': ' 3. ربط الملفات ',
+    ' 4. 语言 ': ' 4. اللغة ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'يُطبَّق فورًا. مع اتباع النظام يُحفظ اللون المختار للوضع الحالي (داكن/فاتح).',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'اتباع وضع Windows الداكن/الفاتح',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'مفعّل: يتناوب اللونان أدناه تلقائيًا؛ معطّل: يُستخدم اللون المختار أعلاه.',
+    '深色时使用': 'في الوضع الداكن',
+    '浅色时使用': 'في الوضع الفاتح',
+    '不关联任何格式（恢复系统默认）': 'عدم ربط أي صيغة (استعادة افتراضي Windows)',
+    '只关联 .apk（最保守）': '\u200f.apk فقط (الأكثر أمانًا)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': 'ربط .apk و .1 (ملفات APK المعاد تسميتها)',
+    '关闭': 'إغلاق',
+    '关联设置': 'ربط الملفات',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': 'ملاحظة: Windows يعتمد الامتداد الأخير، لذا x.apk.1 يمر عبر .1.\nعدم الربط: يزيل سيطرة هذا التطبيق على .apk / .0~.9 (يُستعاد تطبيق .apk آخر، وإلا يسأل Windows).\n.apk فقط: الأكثر أمانًا ولا يلمس .1 أبدًا، لكن xxx.apk.1 لا يفتح بالنقر المزدوج.\nربط .1: يفحص الموزّع الاسم والمحتوى؛ يُسيطر على .0~.9 مؤقتًا ويُعاد عند إزالة التثبيت.',
+    '经典米色': 'بيج كلاسيكي',
+    '经典深空蓝': 'أزرق داكن كلاسيكي',
+    '清爽工程蓝': 'أزرق فاتح',
+    '护眼深色': 'داكن مريح للعين',
+    '低饱和青灰': 'تركوازي هادئ',
+    '琥珀暖橙': 'عنبري دافئ',
+    '淡紫科技': 'ليلكي تقني',
+    '应用名称': 'اسم التطبيق',
+    '默认名称': 'الاسم الافتراضي',
+    '版本名 versionName': 'اسم الإصدار',
+    '版本号 versionCode': 'رمز الإصدار',
+    '包名': 'الحزمة',
+    '应用名多语言': 'أسماء مترجمة',
+    '入口 Application': 'فئة Application',
+    '启动 Activity': 'Activity البدء',
+    '图标文件': 'ملف الأيقونة',
+    '自适应图标': 'أيقونة تكيفية',
+    'ABI 架构': 'ABI',
+    'SDK 版本': 'إصدار SDK',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'حجم الملف',
+    '文件 MD5': 'MD5 الملف',
+    '文件 SHA-1': 'SHA-1 الملف',
+    '文件 SHA-256': 'SHA-256 الملف',
+    '签名方案': 'مخطط التوقيع',
+    '证书主体 Subject': 'Subject الشهادة',
+    '颁发者 Issuer': 'المُصدر',
+    '序列号 Serial': 'الرقم التسلسلي',
+    '签名算法': 'خوارزمية التوقيع',
+    '生效时间': 'صالح من',
+    '到期时间': 'صالح حتى',
+    '证书 MD5': 'MD5 الشهادة',
+    '证书 SHA-1': 'SHA-1 الشهادة',
+    '证书 SHA-256': 'SHA-256 الشهادة',
+    '公钥 SHA-256': 'SHA-256 المفتاح العام',
+    '查壳结论': 'حكم الحزمة',
+    '伪加固警告': 'تحذير تحصين مزيف',
+    '重签名检测': 'كشف إعادة التوقيع',
+    '正在解析…': 'جارٍ التحليل…',
+    '正在更新文件关联，请稍候…': 'جارٍ تحديث ربط الملفات، انتظر…',
+    '正在更新文件关联…': 'جارٍ تحديث ربط الملفات…',
+    '更新超时：可能被安全软件或外壳卡住了': 'انتهت المهلة — قد يمنع برنامج أمان العملية',
+    '正在关闭 APK INFO VIEWER…': 'جارٍ إغلاق APK INFO VIEWER…',
+    '卸载': 'إزالة التثبيت',
+    '取消': 'إلغاء',
+    '确定': 'موافق',
+    '安装': 'تثبيت',
+    '安装完成': 'اكتمل التثبيت',
+    '安装失败': 'فشل التثبيت',
+    '浏览…': 'استعراض…',
+    '请填写安装位置': 'أدخل مجلد التثبيت',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'v%s    ·    للقراءة فقط: التوقيع / الأذونات / الحزمة. لا يثبت APK ولا يشغّله.',
+    '共声明 %d 项权限': 'تم إعلان %d إذنًا',
+    '文件关联设置失败': 'فشل ضبط ربط الملفات',
+    '一键改名失败': 'فشل إعادة التسمية',
+    '名称为空, 已取消': 'الاسم فارغ، أُلغي',
+    '文件名已经是目标名称，无需修改': 'الملف يحمل هذا الاسم بالفعل',
+    '文件名已经是该名称，无需修改': 'الملف يحمل هذا الاسم بالفعل',
+    '文件扩展名已经是 .apk，无需修改': 'الامتداد .apk بالفعل',
+    '当前 APK 没有可导出的图标': 'لا توجد أيقونة قابلة للتصدير في APK هذا',
+    '自定义文件名': 'اسم ملف مخصص',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'للقراءة فقط: التوقيع / الأذونات / الحزمة',
+}
+_I18N["th"] = {
+    '设置': 'การตั้งค่า',
+    '自定义命名': 'ชื่อกำหนดเอง',
+    '按应用名命名': 'ใช้ชื่อแอป',
+    '改回 .apk': 'กลับเป็น .apk',
+    '导出图标': 'ส่งออกไอคอน',
+    '复制全部': 'คัดลอกทั้งหมด',
+    '打开 APK': 'เปิด APK',
+    '导出报告': 'ส่งออกรายงาน',
+    '未选择文件': 'ยังไม่ได้เลือกไฟล์',
+    '点击「打开 APK」或双击 .apk 文件': 'กด «เปิด APK» หรือดับเบิลคลิกไฟล์ .apk',
+    '基本信息': 'ข้อมูลพื้นฐาน',
+    '查壳 / 清单': 'Packer / Manifest',
+    '权限列表': 'สิทธิ์',
+    '签名 / 校验': 'ลายเซ็น',
+    '解析失败': 'วิเคราะห์ไม่สำเร็จ',
+    '文件可能不是有效的 APK': 'ไฟล์นี้อาจไม่ใช่ APK ที่ถูกต้อง',
+    '还没有加载任何 APK': 'ยังไม่ได้โหลด APK',
+    '拖进来的不是文件': 'สิ่งที่ลากมาไม่ใช่ไฟล์',
+    ' 1. 主题颜色 ': ' 1. สีธีม ',
+    ' 2. 深浅色自动切换 ': ' 2. สว่าง/มืดอัตโนมัติ ',
+    ' 3. 关联格式 ': ' 3. การเชื่อมโยงไฟล์ ',
+    ' 4. 语言 ': ' 4. ภาษา ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'มีผลทันที เมื่อติดตามระบบ สีที่เลือกจะถูกบันทึกสำหรับโหมดปัจจุบัน (มืด/สว่าง)',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'ตามโหมดมืด/สว่างของ Windows',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'เปิด: สองสีด้านล่างสลับเอง ปิด: ใช้สีที่เลือกด้านบน',
+    '深色时使用': 'ในโหมดมืด',
+    '浅色时使用': 'ในโหมดสว่าง',
+    '不关联任何格式（恢复系统默认）': 'ไม่เชื่อมโยงใด ๆ (คืนค่าเริ่มต้นของ Windows)',
+    '只关联 .apk（最保守）': 'เฉพาะ .apk (ปลอดภัยที่สุด)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': 'เชื่อมโยง .apk และ .1 (APK ที่เปลี่ยนชื่อ)',
+    '关闭': 'ปิด',
+    '关联设置': 'การเชื่อมโยงไฟล์',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': 'หมายเหตุ: Windows ดูนามสกุลสุดท้าย จึงทำให้ x.apk.1 วิ่งผ่าน .1\nไม่เชื่อมโยง: ถอนการครอบครอง .apk / .0~.9 (ถ้ามีแอป .apk อื่นจะคืนให้ ไม่เช่นนั้น Windows จะถาม)\nเฉพาะ .apk: ปลอดภัยสุด ไม่แตะ .1 เลย แต่ xxx.apk.1 ดับเบิลคลิกเปิดไม่ได้\nเชื่อมโยง .1: ตัวกระจายจะตรวจชื่อและเนื้อหา; .0~.9 ถูกครอบครองชั่วคราวและคืนเมื่อถอนการติดตั้ง',
+    '经典米色': 'เบจคลาสสิก',
+    '经典深空蓝': 'น้ำเงินเข้มคลาสสิก',
+    '清爽工程蓝': 'ฟ้าสด',
+    '护眼深色': 'มืดถนอมสายตา',
+    '低饱和青灰': 'เขียวหม่น',
+    '琥珀暖橙': 'อำพันอุ่น',
+    '淡紫科技': 'ม่วงไลแลคเทค',
+    '应用名称': 'ชื่อแอป',
+    '默认名称': 'ชื่อเริ่มต้น',
+    '版本名 versionName': 'ชื่อเวอร์ชัน',
+    '版本号 versionCode': 'รหัสเวอร์ชัน',
+    '包名': 'แพ็กเกจ',
+    '应用名多语言': 'ชื่อหลายภาษา',
+    '入口 Application': 'คลาส Application',
+    '启动 Activity': 'Activity เริ่มต้น',
+    '图标文件': 'ไฟล์ไอคอน',
+    '自适应图标': 'ไอคอนปรับเปลี่ยนได้',
+    'ABI 架构': 'ABI',
+    'SDK 版本': 'เวอร์ชัน SDK',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'ขนาดไฟล์',
+    '文件 MD5': 'MD5 ไฟล์',
+    '文件 SHA-1': 'SHA-1 ไฟล์',
+    '文件 SHA-256': 'SHA-256 ไฟล์',
+    '签名方案': 'รูปแบบลายเซ็น',
+    '证书主体 Subject': 'Subject ของใบรับรอง',
+    '颁发者 Issuer': 'ผู้ออก',
+    '序列号 Serial': 'หมายเลขซีเรียล',
+    '签名算法': 'อัลกอริทึมลายเซ็น',
+    '生效时间': 'ใช้ได้ตั้งแต่',
+    '到期时间': 'ใช้ได้ถึง',
+    '证书 MD5': 'MD5 ใบรับรอง',
+    '证书 SHA-1': 'SHA-1 ใบรับรอง',
+    '证书 SHA-256': 'SHA-256 ใบรับรอง',
+    '公钥 SHA-256': 'SHA-256 กุญแจสาธารณะ',
+    '查壳结论': 'คำตัดสิน Packer',
+    '伪加固警告': 'คำเตือน harden ปลอม',
+    '重签名检测': 'ตรวจพบการเซ็นใหม่',
+    '正在解析…': 'กำลังวิเคราะห์…',
+    '正在更新文件关联，请稍候…': 'กำลังอัปเดตการเชื่อมโยง รอสักครู่…',
+    '正在更新文件关联…': 'กำลังอัปเดตการเชื่อมโยง…',
+    '更新超时：可能被安全软件或外壳卡住了': 'หมดเวลา — อาจมีโปรแกรมความปลอดภัยบล็อก',
+    '正在关闭 APK INFO VIEWER…': 'กำลังปิด APK INFO VIEWER…',
+    '卸载': 'ถอนการติดตั้ง',
+    '取消': 'ยกเลิก',
+    '确定': 'ตกลง',
+    '安装': 'ติดตั้ง',
+    '安装完成': 'ติดตั้งเสร็จ',
+    '安装失败': 'ติดตั้งล้มเหลว',
+    '浏览…': 'เรียกดู…',
+    '请填写安装位置': 'กรอกโฟลเดอร์ติดตั้ง',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'v%s    ·    อ่านเท่านั้น: ลายเซ็น / สิทธิ์ / packer ไม่ติดตั้งหรือรัน APK',
+    '共声明 %d 项权限': 'ประกาศสิทธิ์ %d รายการ',
+    '文件关联设置失败': 'ตั้งค่าการเชื่อมโยงไม่สำเร็จ',
+    '一键改名失败': 'เปลี่ยนชื่อไม่สำเร็จ',
+    '名称为空, 已取消': 'ชื่อว่าง ยกเลิกแล้ว',
+    '文件名已经是目标名称，无需修改': 'ไฟล์มีชื่อนี้อยู่แล้ว',
+    '文件名已经是该名称，无需修改': 'ไฟล์มีชื่อนี้อยู่แล้ว',
+    '文件扩展名已经是 .apk，无需修改': 'นามสกุลเป็น .apk อยู่แล้ว',
+    '当前 APK 没有可导出的图标': 'APK นี้ไม่มีไอคอนให้ส่งออก',
+    '自定义文件名': 'ชื่อไฟล์กำหนดเอง',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'อ่านเท่านั้น: ลายเซ็น / สิทธิ์ / packer',
+}
+_I18N["vi"] = {
+    '设置': 'Cài đặt',
+    '自定义命名': 'Tên tùy chỉnh',
+    '按应用名命名': 'Dùng tên ứng dụng',
+    '改回 .apk': 'Khôi phục .apk',
+    '导出图标': 'Xuất biểu tượng',
+    '复制全部': 'Sao chép tất cả',
+    '打开 APK': 'Mở APK',
+    '导出报告': 'Xuất báo cáo',
+    '未选择文件': 'Chưa chọn tệp',
+    '点击「打开 APK」或双击 .apk 文件': 'Nhấn «Mở APK» hoặc nhấp đúp tệp .apk',
+    '基本信息': 'Thông tin cơ bản',
+    '查壳 / 清单': 'Packer / Manifest',
+    '权限列表': 'Quyền',
+    '签名 / 校验': 'Chữ ký',
+    '解析失败': 'Phân tích thất bại',
+    '文件可能不是有效的 APK': 'Tệp này có thể không phải APK hợp lệ',
+    '还没有加载任何 APK': 'Chưa tải APK nào',
+    '拖进来的不是文件': 'Mục được kéo vào không phải tệp',
+    ' 1. 主题颜色 ': ' 1. Màu chủ đề ',
+    ' 2. 深浅色自动切换 ': ' 2. Tự động sáng/tối ',
+    ' 3. 关联格式 ': ' 3. Liên kết tệp ',
+    ' 4. 语言 ': ' 4. Ngôn ngữ ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'Áp dụng ngay. Khi theo hệ thống, màu đã chọn được lưu cho chế độ hiện tại (tối/sáng).',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'Theo chế độ tối/sáng của Windows',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'Bật: hai màu bên dưới tự đổi; tắt: dùng màu đã chọn ở trên.',
+    '深色时使用': 'Ở chế độ tối',
+    '浅色时使用': 'Ở chế độ sáng',
+    '不关联任何格式（恢复系统默认）': 'Không liên kết gì (khôi phục mặc định Windows)',
+    '只关联 .apk（最保守）': 'Chỉ .apk (an toàn nhất)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': 'Liên kết .apk và .1 (APK đã đổi tên)',
+    '关闭': 'Đóng',
+    '关联设置': 'Liên kết tệp',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': 'Lưu ý: Windows dựa vào phần mở rộng cuối, nên x.apk.1 đi qua .1.\nKhông liên kết: gỡ việc chiếm .apk / .0~.9 (ứng dụng .apk khác được khôi phục, nếu không Windows sẽ hỏi).\nChỉ .apk: an toàn nhất, không đụng .1, nhưng xxx.apk.1 không mở bằng nhấp đúp.\nLiên kết .1: bộ điều phối kiểm tra tên và nội dung; .0~.9 bị chiếm tạm thời và hoàn trả khi gỡ cài đặt.',
+    '经典米色': 'Be cổ điển',
+    '经典深空蓝': 'Xanh đêm cổ điển',
+    '清爽工程蓝': 'Xanh tươi',
+    '护眼深色': 'Tối dịu mắt',
+    '低饱和青灰': 'Xanh ngọc dịu',
+    '琥珀暖橙': 'Hổ phách ấm',
+    '淡紫科技': 'Tím tech',
+    '应用名称': 'Tên ứng dụng',
+    '默认名称': 'Tên mặc định',
+    '版本名 versionName': 'Tên phiên bản',
+    '版本号 versionCode': 'Mã phiên bản',
+    '包名': 'Gói',
+    '应用名多语言': 'Tên bản địa hóa',
+    '入口 Application': 'Lớp Application',
+    '启动 Activity': 'Activity khởi chạy',
+    '图标文件': 'Tệp biểu tượng',
+    '自适应图标': 'Biểu tượng thích ứng',
+    'ABI 架构': 'ABI',
+    'SDK 版本': 'Phiên bản SDK',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'Kích thước tệp',
+    '文件 MD5': 'MD5 tệp',
+    '文件 SHA-1': 'SHA-1 tệp',
+    '文件 SHA-256': 'SHA-256 tệp',
+    '签名方案': 'Lược đồ chữ ký',
+    '证书主体 Subject': 'Subject chứng chỉ',
+    '颁发者 Issuer': 'Nhà phát hành',
+    '序列号 Serial': 'Số sê-ri',
+    '签名算法': 'Thuật toán chữ ký',
+    '生效时间': 'Hiệu lực từ',
+    '到期时间': 'Hiệu lực đến',
+    '证书 MD5': 'MD5 chứng chỉ',
+    '证书 SHA-1': 'SHA-1 chứng chỉ',
+    '证书 SHA-256': 'SHA-256 chứng chỉ',
+    '公钥 SHA-256': 'SHA-256 khóa công khai',
+    '查壳结论': 'Kết luận packer',
+    '伪加固警告': 'Cảnh báo harden giả',
+    '重签名检测': 'Phát hiện ký lại',
+    '正在解析…': 'Đang phân tích…',
+    '正在更新文件关联，请稍候…': 'Đang cập nhật liên kết, vui lòng đợi…',
+    '正在更新文件关联…': 'Đang cập nhật liên kết…',
+    '更新超时：可能被安全软件或外壳卡住了': 'Hết thời gian — có thể phần mềm bảo mật đang chặn',
+    '正在关闭 APK INFO VIEWER…': 'Đang đóng APK INFO VIEWER…',
+    '卸载': 'Gỡ cài đặt',
+    '取消': 'Hủy',
+    '确定': 'OK',
+    '安装': 'Cài đặt',
+    '安装完成': 'Cài đặt hoàn tất',
+    '安装失败': 'Cài đặt thất bại',
+    '浏览…': 'Duyệt…',
+    '请填写安装位置': 'Nhập thư mục cài đặt',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'v%s    ·    Chỉ đọc: chữ ký / quyền / packer. Không cài hay chạy APK.',
+    '共声明 %d 项权限': 'Đã khai báo %d quyền',
+    '文件关联设置失败': 'Không đặt được liên kết',
+    '一键改名失败': 'Đổi tên thất bại',
+    '名称为空, 已取消': 'Tên trống, đã hủy',
+    '文件名已经是目标名称，无需修改': 'Tệp đã có tên đó',
+    '文件名已经是该名称，无需修改': 'Tệp đã có tên đó',
+    '文件扩展名已经是 .apk，无需修改': 'Phần mở rộng đã là .apk',
+    '当前 APK 没有可导出的图标': 'APK này không có biểu tượng để xuất',
+    '自定义文件名': 'Tên tệp tùy chỉnh',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'Chỉ đọc: chữ ký / quyền / packer',
+}
+_I18N["id"] = {
+    '设置': 'Pengaturan',
+    '自定义命名': 'Nama kustom',
+    '按应用名命名': 'Pakai nama aplikasi',
+    '改回 .apk': 'Kembalikan .apk',
+    '导出图标': 'Ekspor ikon',
+    '复制全部': 'Salin semua',
+    '打开 APK': 'Buka APK',
+    '导出报告': 'Ekspor laporan',
+    '未选择文件': 'Belum ada file dipilih',
+    '点击「打开 APK」或双击 .apk 文件': 'Klik «Buka APK» atau klik dua kali file .apk',
+    '基本信息': 'Info dasar',
+    '查壳 / 清单': 'Packer / Manifes',
+    '权限列表': 'Izin',
+    '签名 / 校验': 'Tanda tangan',
+    '解析失败': 'Gagal mengurai',
+    '文件可能不是有效的 APK': 'File ini mungkin bukan APK yang valid',
+    '还没有加载任何 APK': 'Belum ada APK dimuat',
+    '拖进来的不是文件': 'Item yang dilepas bukan file',
+    ' 1. 主题颜色 ': ' 1. Warna tema ',
+    ' 2. 深浅色自动切换 ': ' 2. Otomatis terang/gelap ',
+    ' 3. 关联格式 ': ' 3. Asosiasi file ',
+    ' 4. 语言 ': ' 4. Bahasa ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'Langsung berlaku. Saat mengikuti sistem, warna pilihan disimpan untuk mode saat ini (gelap/terang).',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'Ikuti mode gelap/terang Windows',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'Aktif: dua warna di bawah berganti sendiri; nonaktif: warna di atas yang dipakai.',
+    '深色时使用': 'Di mode gelap',
+    '浅色时使用': 'Di mode terang',
+    '不关联任何格式（恢复系统默认）': 'Jangan asosiasikan apa pun (pulihkan default Windows)',
+    '只关联 .apk（最保守）': 'Hanya .apk (paling aman)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': 'Asosiasikan .apk dan .1 (APK yang diganti nama)',
+    '关闭': 'Tutup',
+    '关联设置': 'Asosiasi file',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': 'Catatan: Windows memakai ekstensi terakhir, jadi x.apk.1 lewat .1.\nTanpa asosiasi: melepas penguasaan .apk / .0~.9 (aplikasi .apk lain dipulihkan, jika tidak Windows bertanya).\nHanya .apk: paling aman, tidak menyentuh .1, tetapi xxx.apk.1 tidak terbuka dengan klik ganda.\nAsosiasi .1: dispatcher memeriksa nama dan isi; .0~.9 diambil sementara dan dikembalikan saat copot pemasangan.',
+    '经典米色': 'Beige klasik',
+    '经典深空蓝': 'Biru gelap klasik',
+    '清爽工程蓝': 'Biru segar',
+    '护眼深色': 'Gelap nyaman mata',
+    '低饱和青灰': 'Teal lembut',
+    '琥珀暖橙': 'Amber hangat',
+    '淡紫科技': 'Ungu tech',
+    '应用名称': 'Nama aplikasi',
+    '默认名称': 'Nama bawaan',
+    '版本名 versionName': 'Nama versi',
+    '版本号 versionCode': 'Kode versi',
+    '包名': 'Paket',
+    '应用名多语言': 'Nama terlokalisasi',
+    '入口 Application': 'Kelas Application',
+    '启动 Activity': 'Activity peluncur',
+    '图标文件': 'File ikon',
+    '自适应图标': 'Ikon adaptif',
+    'ABI 架构': 'ABI',
+    'SDK 版本': 'Versi SDK',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'Ukuran file',
+    '文件 MD5': 'MD5 file',
+    '文件 SHA-1': 'SHA-1 file',
+    '文件 SHA-256': 'SHA-256 file',
+    '签名方案': 'Skema tanda tangan',
+    '证书主体 Subject': 'Subject sertifikat',
+    '颁发者 Issuer': 'Penerbit',
+    '序列号 Serial': 'Nomor seri',
+    '签名算法': 'Algoritme tanda tangan',
+    '生效时间': 'Berlaku mulai',
+    '到期时间': 'Berlaku sampai',
+    '证书 MD5': 'MD5 sertifikat',
+    '证书 SHA-1': 'SHA-1 sertifikat',
+    '证书 SHA-256': 'SHA-256 sertifikat',
+    '公钥 SHA-256': 'SHA-256 kunci publik',
+    '查壳结论': 'Putusan packer',
+    '伪加固警告': 'Peringatan harden palsu',
+    '重签名检测': 'Deteksi tanda tangan ulang',
+    '正在解析…': 'Mengurai…',
+    '正在更新文件关联，请稍候…': 'Memperbarui asosiasi, mohon tunggu…',
+    '正在更新文件关联…': 'Memperbarui asosiasi…',
+    '更新超时：可能被安全软件或外壳卡住了': 'Waktu habis — mungkin diblokir antivirus',
+    '正在关闭 APK INFO VIEWER…': 'Menutup APK INFO VIEWER…',
+    '卸载': 'Copot pemasangan',
+    '取消': 'Batal',
+    '确定': 'OK',
+    '安装': 'Pasang',
+    '安装完成': 'Pemasangan selesai',
+    '安装失败': 'Pemasangan gagal',
+    '浏览…': 'Telusuri…',
+    '请填写安装位置': 'Isi folder pemasangan',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'v%s    ·    Hanya baca: tanda tangan / izin / packer. Tidak memasang atau menjalankan APK.',
+    '共声明 %d 项权限': '%d izin dideklarasikan',
+    '文件关联设置失败': 'Gagal mengatur asosiasi',
+    '一键改名失败': 'Gagal mengganti nama',
+    '名称为空, 已取消': 'Nama kosong, dibatalkan',
+    '文件名已经是目标名称，无需修改': 'File sudah memakai nama itu',
+    '文件名已经是该名称，无需修改': 'File sudah memakai nama itu',
+    '文件扩展名已经是 .apk，无需修改': 'Ekstensi sudah .apk',
+    '当前 APK 没有可导出的图标': 'APK ini tidak punya ikon untuk diekspor',
+    '自定义文件名': 'Nama file kustom',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'Hanya baca: tanda tangan / izin / packer',
+}
+
+_I18N["tr"] = {
+    '设置': 'Ayarlar',
+    '自定义命名': 'Özel ad',
+    '按应用名命名': 'Uygulama adını kullan',
+    '改回 .apk': ".apk'ya dön",
+    '导出图标': 'Simgeyi dışa aktar',
+    '复制全部': 'Tümünü kopyala',
+    '打开 APK': 'APK aç',
+    '导出报告': 'Raporu dışa aktar',
+    '未选择文件': 'Dosya seçilmedi',
+    '点击「打开 APK」或双击 .apk 文件': '«APK aç»a basın veya bir .apk dosyasına çift tıklayın',
+    '基本信息': 'Temel bilgi',
+    '查壳 / 清单': 'Paketleyici / Manifesto',
+    '权限列表': 'İzinler',
+    '签名 / 校验': 'İmza',
+    '解析失败': 'Ayrıştırma başarısız',
+    '文件可能不是有效的 APK': 'Bu dosya geçerli bir APK olmayabilir',
+    '还没有加载任何 APK': 'Henüz APK yüklenmedi',
+    '拖进来的不是文件': 'Sürüklenen öğe dosya değil',
+    ' 1. 主题颜色 ': ' 1. Tema rengi ',
+    ' 2. 深浅色自动切换 ': ' 2. Otomatik açık/koyu ',
+    ' 3. 关联格式 ': ' 3. Dosya ilişkilendirmesi ',
+    ' 4. 语言 ': ' 4. Dil ',
+    '选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下': 'Hemen uygulanır. Sistem takibinde seçilen renk geçerli mod (koyu/açık) için saklanır.',
+    '跟随 Windows 系统自动切换深色 / 浅色': 'Windows koyu/açık modunu izle',
+    '开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。': 'Açık: alttaki iki renk kendi kendine değişir; kapalı: yukarıdaki renk kullanılır.',
+    '深色时使用': 'Koyu modda',
+    '浅色时使用': 'Açık modda',
+    '不关联任何格式（恢复系统默认）': 'Hiçbir biçimi ilişkilendirme (Windows varsayılanına dön)',
+    '只关联 .apk（最保守）': 'Yalnızca .apk (en güvenli)',
+    '关联 .apk 和 .1（支持被重命名的 APK）': ".apk ve .1 ilişkilendir (yeniden adlandırılmış APK'lar)",
+    '关闭': 'Kapat',
+    '关联设置': 'Dosya ilişkilendirmesi',
+    '说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n        没有就让 Windows 双击时问你用哪个程序。\n只关联 .apk：最安全，完全不碰 .1，但 xxx.apk.1 不能双击打开。\n关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\nmodel.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。': "Not: Windows son uzantıya bakar, bu yüzden x.apk.1 aslında .1 üzerinden gider.\nİlişkilendirme yok: bu uygulamanın .apk / .0~.9 sahipliğini kaldırır (başka bir .apk uygulaması geri yüklenir, yoksa Windows sorar).\nYalnızca .apk: en güvenlisi, .1'e hiç dokunmaz, ama xxx.apk.1 çift tıklamayla açılmaz.\n.1 ilişkilendir: bir dağıtıcı adı ve içeriği denetler; .0~.9 geçici olarak sahiplenilir ve kaldırmada geri verilir.",
+    '经典米色': 'Klasik bej',
+    '经典深空蓝': 'Klasik derin mavi',
+    '清爽工程蓝': 'Ferah mavi',
+    '护眼深色': 'Göz dostu koyu',
+    '低饱和青灰': 'Soluk deniz yeşili',
+    '琥珀暖橙': 'Sıcak amber',
+    '淡紫科技': 'Lila teknoloji',
+    '应用名称': 'Uygulama adı',
+    '默认名称': 'Varsayılan ad',
+    '版本名 versionName': 'Sürüm adı',
+    '版本号 versionCode': 'Sürüm kodu',
+    '包名': 'Paket',
+    '应用名多语言': 'Yerelleştirilmiş adlar',
+    '入口 Application': 'Application sınıfı',
+    '启动 Activity': 'Başlatma Activity',
+    '图标文件': 'Simge dosyası',
+    '自适应图标': 'Uyarlanabilir simge',
+    'ABI 架构': 'ABI',
+    'SDK 版本': 'SDK sürümü',
+    '屏幕支持 supports-screens': 'supports-screens',
+    '语言清单 localeList': 'localeList',
+    '允许备份 allowBackup': 'allowBackup',
+    '可调试 debuggable': 'debuggable',
+    '文件大小': 'Dosya boyutu',
+    '文件 MD5': 'Dosya MD5',
+    '文件 SHA-1': 'Dosya SHA-1',
+    '文件 SHA-256': 'Dosya SHA-256',
+    '签名方案': 'İmza şeması',
+    '证书主体 Subject': 'Sertifika Subject',
+    '颁发者 Issuer': 'Veren',
+    '序列号 Serial': 'Seri numarası',
+    '签名算法': 'İmza algoritması',
+    '生效时间': 'Geçerlilik başlangıcı',
+    '到期时间': 'Geçerlilik sonu',
+    '证书 MD5': 'Sertifika MD5',
+    '证书 SHA-1': 'Sertifika SHA-1',
+    '证书 SHA-256': 'Sertifika SHA-256',
+    '公钥 SHA-256': 'Ortak anahtar SHA-256',
+    '查壳结论': 'Paketleyici kararı',
+    '伪加固警告': 'Sahte sertleştirme uyarısı',
+    '重签名检测': 'Yeniden imza algılama',
+    '正在解析…': 'Ayrıştırılıyor…',
+    '正在更新文件关联，请稍候…': 'İlişkilendirmeler güncelleniyor, bekleyin…',
+    '正在更新文件关联…': 'İlişkilendirmeler güncelleniyor…',
+    '更新超时：可能被安全软件或外壳卡住了': 'Zaman aşımı — güvenlik yazılımı engelliyor olabilir',
+    '正在关闭 APK INFO VIEWER…': 'APK INFO VIEWER kapatılıyor…',
+    '卸载': 'Kaldır',
+    '取消': 'İptal',
+    '确定': 'Tamam',
+    '安装': 'Yükle',
+    '安装完成': 'Yükleme tamamlandı',
+    '安装失败': 'Yükleme başarısız',
+    '浏览…': 'Gözat…',
+    '请填写安装位置': 'Yükleme klasörünü yazın',
+    '版本 %s    ·    只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': "v%s    ·    Salt okunur: imza / izinler / paketleyici. APK'yı yüklemez veya çalıştırmaz.",
+    '共声明 %d 项权限': '%d izin bildirildi',
+    '文件关联设置失败': 'Dosya ilişkilendirmesi ayarlanamadı',
+    '一键改名失败': 'Yeniden adlandırma başarısız',
+    '名称为空, 已取消': 'Ad boş, iptal edildi',
+    '文件名已经是目标名称，无需修改': 'Dosya zaten bu ada sahip',
+    '文件名已经是该名称，无需修改': 'Dosya zaten bu ada sahip',
+    '文件扩展名已经是 .apk，无需修改': 'Uzantı zaten .apk',
+    '当前 APK 没有可导出的图标': "Bu APK'da dışa aktarılabilir simge yok",
+    '自定义文件名': 'Özel dosya adı',
+    '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'Salt okunur: imza / izinler / paketleyici',
+}
+
+# 反向表: 任意语言下的文案 -> 中文原文(也就是词典 key)。换语言时靠它把控件
+# 现有的文字找回来, 再翻成新语言 —— 不需要重建任何控件, 窗口不闪也不跑位。
+_REV = {}
+for _lang_code, _d in _I18N.items():
+    for _k, _v in _d.items():
+        _REV.setdefault(_v, _k)
+        _REV.setdefault(_k, _k)
+
+
+def _t(s):
+    """把中文原文翻成当前语言; 词典里没有的原样返回。"""
+    if not s or _LANG == "zh":
+        return s
+    return _I18N.get(_LANG, {}).get(s, s)
+
+
+def _i18n_text(s):
+    """把控件上"任意语言"的已知文案翻成当前语言; 未知(用户数据)原样返回。"""
+    if not s:
+        return s
+    key = _REV.get(s)
+    lead = ""
+    trail = ""
+    if key is None:
+        core = s.strip()
+        if core:
+            key = _REV.get(core)
+            if key is None:
+                return s
+            lead = s[:len(s) - len(s.lstrip())]
+            trail = s[len(s.rstrip()):]
+        else:
+            return s
+    new = _t(key)
+    return lead + new + trail
+
+
+def _theme_label(name):
+    """配色在界面上的显示名(随语言变化); THEMES 里的 LABEL 只当内部中文名用。"""
+    try:
+        return _t(THEMES[name]["LABEL"])
+    except Exception:
+        return name
+
+
+def _lang_display(code):
+    return _LANG_NAMES.get(code, code)
+
+
+def _lang_from_display(text):
+    for code, name in LANGUAGES:
+        if name == text:
+            return code
+    return None
 
 
 def apply_theme(name):
@@ -803,6 +2549,7 @@ class RButton(tk.Canvas):
     def __init__(self, master, text, command=None, kind="primary", height=28,
                  radius=14, padx=13, bg=None):
         self._f = tkfont.Font(font=(FONT, 9, "bold"))
+        self._padx = padx
         width = self._f.measure(text) + padx * 2
         super().__init__(master, width=width, height=height, bg=bg or BG,
                          highlightthickness=0, bd=0, cursor="hand2")
@@ -841,6 +2588,18 @@ class RButton(tk.Canvas):
         except Exception:
             pass
 
+    def set_text(self, text):
+        """换语言时只改文字: 重新量宽 + 重画, 不重建控件。"""
+        if not text or text == self._text:
+            return
+        try:
+            w = self._f.measure(text) + self._padx * 2
+            self._text = text
+            self.configure(width=w)
+            self._redraw()
+        except Exception:
+            self._text = text
+
     def _click(self, _e):
         if self._enabled and self._command:
             self._redraw()
@@ -861,6 +2620,42 @@ def make_chip(parent, text, fill=None, fg=None, border=None):
 
 
 # ---------- 主窗口 ----------
+# ---------- 就地重译(换语言不重建控件) ----------
+def _iter_widgets(root):
+    stack = [root]
+    while stack:
+        cur = stack.pop()
+        yield cur
+        try:
+            stack.extend(cur.winfo_children())
+        except Exception:
+            pass
+
+
+def _retranslate_tree(root):
+    """遍历控件树, 把已知文案翻成当前语言; 动态/用户数据不动。"""
+    for w in _iter_widgets(root):
+        if isinstance(w, RButton):
+            try:
+                w.set_text(_i18n_text(w._text))
+            except Exception:
+                pass
+            continue
+        for opt in ("text", "label"):
+            try:
+                v = w.cget(opt)
+            except Exception:
+                continue
+            if not isinstance(v, str) or not v:
+                continue
+            nv = _i18n_text(v)
+            if nv != v:
+                try:
+                    w.configure(**{opt: nv})
+                except Exception:
+                    pass
+
+
 class ApkViewer(tk.Tk):
     def __init__(self, path=None, theme=None):
         apply_theme(theme or _initial_theme())
@@ -870,6 +2665,11 @@ class ApkViewer(tk.Tk):
         self.geometry("670x650")
         self.configure(bg=BG)
         self._applied_theme = globals().get("CUR_THEME", "light")
+        # 语言偏好: 必须在建控件之前定好, 建完统一重译一遍(不重建控件)
+        global _LANG
+        _LANG = str(_pref_get("Lang", "zh") or "zh")
+        if _LANG not in _LANG_NAMES:
+            _LANG = "zh"
         self.info = None
         self.current_path = None
         self._photo = None
@@ -880,6 +2680,7 @@ class ApkViewer(tk.Tk):
         self._toast_lbl = None
         self._toast_after = None
         self._build_ui()
+        self._retranslate_all()
         self._drop_hook = None
         self.after(120, self._enable_drop)      # 等窗口句柄真正建好再挂拖放
         self._set_window_icon()
@@ -1312,7 +3113,7 @@ class ApkViewer(tk.Tk):
 
         dlg = tk.Toplevel(self)
         dlg.withdraw()
-        dlg.title("设置 - " + APP_TITLE)
+        dlg.title(_t("设置") + " - " + APP_TITLE)
         dlg.transient(self)             # 始终盖在所属主窗口之上
         dlg.resizable(False, False)
         dlg.protocol("WM_DELETE_WINDOW", lambda: self._close_settings(dlg))
@@ -1336,9 +3137,10 @@ class ApkViewer(tk.Tk):
                 "assoc": tk.StringVar(master=dlg,
                                       value=str(_pref_get("AssocMode", ASSOC_WITH_NUM))),
                 "dark": tk.StringVar(master=dlg,
-                                    value=THEMES[_theme_for_mode("dark")]["LABEL"]),
+                                    value=_theme_label(_theme_for_mode("dark"))),
                 "light": tk.StringVar(master=dlg,
-                                     value=THEMES[_theme_for_mode("light")]["LABEL"]),
+                                     value=_theme_label(_theme_for_mode("light"))),
+                "lang": tk.StringVar(master=dlg, value=_lang_display(_LANG)),
             }
         return dlg._sv
 
@@ -1350,6 +3152,84 @@ class ApkViewer(tk.Tk):
                     card.configure(highlightbackground=ACCENT if i == idx else STROKE)
             except Exception:
                 pass
+
+    def _retranslate_all(self):
+        """换语言/启动后统一重译: 不动控件结构, 只改文字, 所以不会闪也不会跑位。"""
+        try:
+            _retranslate_tree(self)
+        except Exception:
+            pass
+        dlg = getattr(self, "_settings_dlg", None)
+        if dlg is not None:
+            try:
+                if dlg.winfo_exists():
+                    _retranslate_tree(dlg)
+                    dlg.title(_t("设置") + " - " + APP_TITLE)
+                    self._refresh_theme_labels(dlg)
+                    note = getattr(dlg, "_assoc_note", None)
+                    if note is not None and not getattr(dlg, "_assoc_busy", False):
+                        note.configure(text=_i18n_text(dlg._assoc_note_text))
+            except Exception:
+                pass
+        try:
+            self.update_idletasks()
+        except Exception:
+            pass
+
+    def _apply_lang(self, code, persist=True):
+        global _LANG
+        if code not in _LANG_NAMES:
+            code = "zh"
+        _LANG = code
+        if persist:
+            _pref_set("Lang", code)
+        self._retranslate_all()
+        self._sync_settings_widgets()
+
+    def _refresh_theme_labels(self, dlg):
+        """语言变了之后, 两个配色下拉框的候选与当前值都要换成新语言。"""
+        sv = getattr(dlg, "_sv", None)
+        if not sv:
+            return
+        for cb, keys in getattr(dlg, "_theme_combos", ()):
+            try:
+                cb.configure(values=[_theme_label(k) for k in keys])
+            except Exception:
+                pass
+        try:
+            sv["dark"].set(_theme_label(_theme_for_mode("dark")))
+            sv["light"].set(_theme_label(_theme_for_mode("light")))
+            sv["lang"].set(_lang_display(_LANG))
+        except Exception:
+            pass
+
+    def _theme_cards_state(self, dlg, readonly):
+        """勾选"跟随系统"时, 上方那排单选配色置灰且点不动。
+
+        跟随系统用的是下面两套深浅配色, 再允许手选单一配色只会互相打架
+        (选了下一秒又被轮询切回去), 所以干脆禁用, 视觉上同时变灰给出提示。
+        """
+        for card, _i in getattr(dlg, "_theme_cards", ()):
+            try:
+                if not card.winfo_exists():
+                    continue
+            except Exception:
+                continue
+            stack = [card]
+            while stack:
+                w = stack.pop()
+                try:
+                    stack.extend(w.winfo_children())
+                    cls = w.winfo_class()
+                    w.configure(bg=CARD_H if readonly else CARD)
+                    if cls == "Radiobutton":
+                        w.configure(state="disabled" if readonly else "normal",
+                                    fg=MUTED if readonly else TEXT)
+                    elif cls == "Label":
+                        w.configure(fg=MUTED if readonly else TEXT,
+                                    cursor="arrow" if readonly else "hand2")
+                except Exception:
+                    pass
 
     def _sync_settings_widgets(self):
         """把设置窗口里的变量/高亮同步成"当前真实设置"(别的窗口改了也能跟上)。"""
@@ -1364,6 +3244,7 @@ class ApkViewer(tk.Tk):
         sv = getattr(dlg, "_sv", None)
         if not sv:
             return
+        follow = 1 if str(_pref_get("FollowSystem", "1")) != "0" else 0
         try:
             follow = 1 if str(_pref_get("FollowSystem", "1")) != "0" else 0
             if sv["follow"].get() != follow:
@@ -1376,12 +3257,25 @@ class ApkViewer(tk.Tk):
             if sv["assoc"].get() != mode:
                 sv["assoc"].set(mode)
             for key, m in (("dark", "dark"), ("light", "light")):
-                label = THEMES[_theme_for_mode(m)]["LABEL"]
+                label = _theme_label(_theme_for_mode(m))
                 if sv[key].get() != label:
                     sv[key].set(label)
+            want_lang = _lang_display(_LANG)
+            if sv["lang"].get() != want_lang:
+                sv["lang"].set(want_lang)
             self._paint_theme_cards(dlg, idx)
         except Exception:
             pass
+        # 跟随系统时必须用下面两套深浅配色, 上方单选的配色属于"手动模式",
+        # 所以勾选时把整排卡片置灰、点不动, 取消勾选再恢复可选。
+        self._theme_cards_state(dlg, follow)
+        # 关联框忙的时候单选框要保持禁用(轮询时别被重置回可选)
+        if getattr(dlg, "_assoc_busy", False):
+            for w in getattr(dlg, "_assoc_radios", []):
+                try:
+                    w.configure(state="disabled")
+                except Exception:
+                    pass
 
     def _build_settings_content(self, dlg):
         dlg.configure(bg=BG)
@@ -1398,18 +3292,9 @@ class ApkViewer(tk.Tk):
             if name not in THEMES:
                 return
             if _follow_on():
-                mode = detect_system_theme()
-                if bool(THEMES[name]["DARK"]) == (mode == "dark"):
-                    # 跟随系统时, 手选配色只记到当前系统模式(深/浅)那一份, 不关闭跟随。
-                    _pref_set("ThemeDark" if mode == "dark" else "ThemeLight", name)
-                else:
-                    # 与当前系统深浅相反: 这是"手动指定", 必须关掉跟随,
-                    # 否则下一秒的轮询会把它切回去, 看起来就是"选了不生效"。
-                    _pref_set("Theme", name)
-                    _pref_set("FollowSystem", "0")
-                    sv["follow"].set(0)
-            else:
-                _pref_set("Theme", name)
+                # 跟随系统时这套单选是被禁用的(灰色); 这里再兜一层, 保证点不动
+                return
+            _pref_set("Theme", name)
             sv["theme"].set(THEME_ORDER.index(name))
             self._apply_theme_now(name)
             self._paint_theme_cards(dlg, THEME_ORDER.index(name))
@@ -1429,16 +3314,19 @@ class ApkViewer(tk.Tk):
                 if bool(THEMES[cur_name]["DARK"]) == (mode == "dark"):
                     _pref_set("ThemeDark" if mode == "dark" else "ThemeLight", cur_name)
                 _pref_set("FollowSystem", "1")
+                # 按下面那两套深浅配色取色, 不再用上方单选的主题
                 self._apply_theme_now(_theme_for_mode(mode))
             else:
                 # 关闭跟随: 锁住当前配色作为"固定主题", 之后不再跟系统变
                 _pref_set("Theme", cur_name)
                 _pref_set("FollowSystem", "0")
+            # 立刻把上方单选卡片切成可选/置灰, 不等下一次轮询
+            self._theme_cards_state(dlg, on)
             self._sync_settings_widgets()
 
         def _label_to_key(label, keys):
             for k in keys:
-                if THEMES[k]["LABEL"] == label:
+                if _theme_label(k) == label:
                     return k
             return None
 
@@ -1466,9 +3354,10 @@ class ApkViewer(tk.Tk):
                      font=(FONT, 9, "bold")).pack(side="left")
             cb = ttk.Combobox(box, textvariable=var, state="readonly", width=13,
                               style="Theme.TCombobox",
-                              values=[THEMES[k]["LABEL"] for k in keys])
+                              values=[_theme_label(k) for k in keys])
             cb.pack(side="left", padx=(6, 0))
             cb.bind("<<ComboboxSelected>>", on_pick)
+            combos.append((cb, keys))
             return cb
 
         def on_assoc():
@@ -1478,7 +3367,6 @@ class ApkViewer(tk.Tk):
             界面立刻返回, 完成后再把真实结果(有效/无效/恢复成什么程序)提示出来。
             """
             mode = sv["assoc"].get()
-            _pref_set("AssocMode", mode)
             if getattr(dlg, "_assoc_busy", False):
                 return
             dlg._assoc_busy = True
@@ -1505,7 +3393,8 @@ class ApkViewer(tk.Tk):
                         pass
                 if getattr(dlg, "_assoc_note", None) is not None:
                     try:
-                        dlg._assoc_note.configure(text=dlg._assoc_note_text, fg=MUTED)
+                        dlg._assoc_note.configure(
+                            text=_i18n_text(dlg._assoc_note_text), fg=MUTED)
                     except Exception:
                         pass
                 self._toast(msg, kind="ok" if ok else "warn")
@@ -1519,6 +3408,8 @@ class ApkViewer(tk.Tk):
 
             def work():
                 try:
+                    # 偏好也放到后台写: 主线程点一下立刻返回, 不被注册表 IO 拖住
+                    _pref_set("AssocMode", mode)
                     _apply_assoc_setting(mode)
                     box["r"] = _assoc_status(mode)
                 except Exception as e:
@@ -1542,6 +3433,11 @@ class ApkViewer(tk.Tk):
 
             threading.Thread(target=work, daemon=True).start()
             self.after(200, poll)
+
+        def on_lang(_e=None):
+            code = _lang_from_display(sv["lang"].get())
+            if code:
+                self._apply_lang(code)
 
         head = tk.Label(dlg, text="设置", bg=BG, fg=TEXT, font=(FONT, 15, "bold"))
         head.pack(anchor="w", padx=18, pady=(12, 6))
@@ -1582,7 +3478,7 @@ class ApkViewer(tk.Tk):
                            command=lambda idx=i: on_theme(idx),
                            bg=CARD, fg=TEXT, selectcolor=ACCENT, activebackground=CARD_H,
                            font=(FONT, 8)).pack(side="left")
-            tk.Label(bottom, text=t["LABEL"], bg=CARD, fg=TEXT,
+            tk.Label(bottom, text=_theme_label(name), bg=CARD, fg=TEXT,
                      font=(FONT, 9, "bold"), cursor="hand2").pack(side="left", padx=(2, 0))
             card.pack(side="left", padx=(4, 0), pady=4)
         cards.update_idletasks()
@@ -1604,6 +3500,8 @@ class ApkViewer(tk.Tk):
         pick_row.pack(fill="x", padx=10, pady=(0, 8))
         dark_themes = [n for n in THEME_ORDER if THEMES[n]["DARK"]]
         light_themes = [n for n in THEME_ORDER if not THEMES[n]["DARK"]]
+        combos = []
+        dlg._theme_combos = combos
         _dropdown_group(pick_row, "深色时使用", dark_themes, sv["dark"], on_dark_theme)
         _dropdown_group(pick_row, "浅色时使用", light_themes, sv["light"], on_light_theme,
                         padx=(18, 0))
@@ -1636,10 +3534,26 @@ class ApkViewer(tk.Tk):
                                    justify="left", anchor="w")
         dlg._assoc_note.pack(fill="x", padx=10, pady=(5, 7))
 
+        # ---- 4. 语言 ----
+        sec4 = tk.LabelFrame(dlg, text=" 4. 语言 ", bg=BG, fg=TEXT,
+                             font=(FONT, 10, "bold"), bd=1,
+                             highlightbackground=STROKE)
+        sec4.pack(fill="x", padx=18, pady=(0, 8))
+        lang_row = tk.Frame(sec4, bg=BG)
+        lang_row.pack(fill="x", padx=10, pady=(6, 8))
+        lang_cb = ttk.Combobox(lang_row, textvariable=sv["lang"], state="readonly",
+                               width=26, style="Theme.TCombobox",
+                               values=[name for _c, name in LANGUAGES])
+        lang_cb.pack(side="left")
+        lang_cb.bind("<<ComboboxSelected>>", on_lang)
+        dlg._lang_combo = lang_cb
+
         btns = tk.Frame(dlg, bg=BG)
         btns.pack(fill="x", padx=18, pady=(0, 10))
         RButton(btns, "关闭", command=lambda: self._close_settings(dlg),
                 kind="ghost").pack(side="right")
+        # 打开时就要按当前状态定好: 跟随系统 -> 上方单选立即置灰
+        self._theme_cards_state(dlg, bool(sv["follow"].get()))
 
     def _layout_settings_dialog(self, dlg):
         """高度按内容自适应, 再以主窗口为中心定位; transient 保证只在主窗口之上。"""
@@ -1909,10 +3823,12 @@ class ApkViewer(tk.Tk):
         except Exception:
             return
         self._page_ready[idx] = True
+        # 这一页的固定行名是中文写的, 渲染完按当前语言重译一遍
+        self._retranslate_all()
 
     def _render_perm(self, i):
         self._clear_rows(self.perm_grid)
-        self.perm_count.config(text="共声明 %d 项权限" % len(i.permissions))
+        self.perm_count.config(text=_t("共声明 %d 项权限") % len(i.permissions))
         for n, p in enumerate(i.permissions):
             row = tk.Frame(self.perm_grid, bg=CARD if n % 2 == 0 else FIELD)
             row.pack(fill="x")
@@ -2082,6 +3998,8 @@ class ApkViewer(tk.Tk):
             can_rename=not _q,
             can_any=not _q,
         )
+        # 页里的固定行名/占位文案是中文写的, 渲染完按当前语言重译一遍
+        self._retranslate_all()
 
     _CONF_CN = {"high": "高", "medium": "中", "low": "低"}
 

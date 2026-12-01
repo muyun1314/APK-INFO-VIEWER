@@ -138,7 +138,7 @@ check(app._settings_dlg is dlg and dlg.winfo_exists(), "设置窗口没被销毁
 check(ids(dlg) == ids_before, "设置窗口控件没有被重建")
 
 print("\n== 3. 深/浅两套配色下拉框在同一行 (问题 2) ==")
-combos = find_all(dlg, ttk.Combobox)
+combos = [c for c, _keys in getattr(dlg, "_theme_combos", [])]
 check(len(combos) == 2, "设置页有 2 个配色下拉框", "实际 %d" % len(combos))
 if len(combos) == 2:
     box_a, box_b = combos[0].master, combos[1].master
