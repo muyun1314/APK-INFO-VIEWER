@@ -141,6 +141,7 @@ class ApkReader:
             try: info.file_size=os.path.getsize(self.path)
             except OSError: info.file_size=0
             names=zf.namelist()
+            zmap=_zip_map(zf)
             man=self._first(zf,"AndroidManifest.xml")
             if man is None:
                 info.error=("AndroidManifest.xml 读取失败 (ZIP 条目损坏)"
@@ -245,7 +246,7 @@ class ApkReader:
             order=["arm64-v8a","armeabi-v7a","armeabi","x86","x86_64","mips"]
             info.architectures=[a for a in order if a in archs]+sorted(archs-set(order))
             if full:
-                self._load_icon(info,zf,arsc,icon_id,round_id,names)
+                self._load_icon(info,zf,arsc,icon_id,round_id,names,zmap)
             else:
                 fb=_fallback_icon(names)
                 if fb:
@@ -320,40 +321,52 @@ class ApkReader:
         except Exception:
             return b""
     @staticmethod
-    def _load_icon(info,zf,arsc,icon_id,round_id,names):
+    def _load_icon(info,zf,arsc,icon_id,round_id,names,zmap=None):
         #  MT 管理器这类包把资源名改成无扩展名的乱码(如 ۧ֨ܶ), 且没有 res/ 目录。
         #  只认扩展名 / 只认 /anydpi-v26/ 的做法会全部落空, 这里改为:
         #  自适应图标 -> 直接解析 ARSC 指向的 xml 看根标签;
         #  位图 -> 文件头识别, 在 icon/roundIcon 的全部 density 变体里挑最大的。
+        #  NP 管理器这类包更进一步: ZIP 条目名的字节本身就不是合法 UTF-8(如 \xdb\xa6\xdb\xa7),
+        #  zipfile 按 cp437 解码后拿到 "█ª█º", 而 ARSC 里存的是同样字节的 UTF-8 文本,
+        #  两边字符串永远不相等 —— 所以再按"原始字节"兜一次。
+        def hit(p):
+            return _zip_name(zmap,names,p)
         for rid in (icon_id,round_id):
             if not rid: continue
             for e in arsc.entries(rid):
                 p=e.value
-                if not p or p not in names or not p.lower().endswith(".xml"): continue
+                if not p: continue
+                q=hit(p)
+                if not q: continue
+                if not (p.lower().endswith(".xml") or q.lower().endswith(".xml")): continue
                 try:
-                    d=parse_axml(zf.read(p))
+                    d=parse_axml(zf.read(q))
                     if getattr(getattr(d,"root",None),"tag","")=="adaptive-icon":
                         info.adaptive_icon=True; break
                 except Exception: pass
             if info.adaptive_icon: break
-        chosen=None; best=-1
+        chosen=None; chosen_zip=None; best=-1
         for rid in (icon_id,round_id):
             if not rid: continue
             for e in arsc.entries(rid):
                 p=e.value
-                if not p or p not in names: continue
-                head=b"" if _is_bitmap(p) else ApkReader._bitmap_head(zf,p)
+                if not p: continue
+                q=hit(p)
+                if not q: continue
+                head=b"" if _is_bitmap(p) else ApkReader._bitmap_head(zf,q)
                 ok=(head[:8]==b"\x89PNG\r\n\x1a\n" or
                     (head[:4]==b"RIFF" and head[8:12]==b"WEBP") or
                     head[:3]==b"\xff\xd8\xff")
                 if not (_is_bitmap(p) or ok): continue
-                try: fs=zf.getinfo(p).file_size
+                try: fs=zf.getinfo(q).file_size
                 except Exception: continue
-                if fs>best: best,chosen=fs,p
-            if chosen: break
-        if chosen is None: chosen=_fallback_icon(names)
+                if fs>best: best,chosen,chosen_zip=fs,p,q
+        if chosen is None:
+            chosen=_fallback_icon(names); chosen_zip=chosen
         if chosen:
-            try: info.icon_bytes=zf.read(chosen); info.icon_path=chosen; info.icon_kind=_kind_of(chosen,info.icon_bytes)
+            try:
+                info.icon_bytes=zf.read(chosen_zip or chosen)
+                info.icon_path=chosen; info.icon_kind=_kind_of(chosen,info.icon_bytes)
             except Exception: pass
     @staticmethod
     def _read_signatures(info,path,names,zf):
@@ -387,6 +400,40 @@ class ApkReader:
             target_sdk=info.target_sdk,
             cert_info=dict(info.cert,_has_v2=info.sign_v2 or info.sign_v3 or info.sign_v31,
                            _scan_ok=scan_ok))
+def _zip_raw_key(zi):
+    """ZIP 条目名的原始字节。未置 UTF-8 标志位(0x800)时 zipfile 按 cp437 解码, 再编码回去即原字节。"""
+    try:
+        if zi.flag_bits & 0x800: return zi.filename.encode("utf-8", "replace")
+        return zi.orig_filename.encode("cp437")
+    except Exception:
+        return zi.filename.encode("utf-8", "replace")
+
+
+def _zip_map(zf):
+    """建两张对照: 实际条目名 -> 自己, 条目名原始字节 -> 实际条目名。
+
+    有些加固/混淆工具把文件名字节直接写成 UTF-8 的"半截"序列(如 \\xdb\\xa6\\xdb\\xa7),
+    但没置 UTF-8 标志位, zipfile 就会按 cp437 解成 "█ª█º"; 而 resources.arsc 的字符串池
+    里存的是同样字节对应的 UTF-8 文本, 字符串比较永远不相等。按字节比对才能对上。
+    """
+    m={}
+    try: infos=zf.infolist()
+    except Exception: return m
+    for zi in infos:
+        try: m.setdefault(zi.filename, zi.filename)
+        except Exception: pass
+        try: m.setdefault(_zip_raw_key(zi), zi.filename)
+        except Exception: pass
+    return m
+
+
+def _zip_name(zmap,names,p):
+    """资源表里的路径 -> ZIP 实际条目名; 先按字符串, 再按原始字节。"""
+    if p in names: return p
+    if not zmap: return None
+    return zmap.get(p.encode("utf-8", "replace"))
+
+
 def _is_bitmap(p): return p.lower().endswith((".png",".webp",".jpg",".jpeg",".gif",".bmp"))
 class _DexScout:
     """classes*.dex 壳特征字符串按需扫描, 结果缓存避免重复扫描。
