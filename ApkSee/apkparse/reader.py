@@ -7,6 +7,11 @@ from .arsc import ResourceTable
 from .axml import ANDROID_NS, Attrib, Element, parse_axml
 from .res import TYPE_INT_BOOLEAN
 from .sig import parse_certificate, parse_pkcs7_certs
+try:                                # 矢量图标渲染(可选, 缺 Pillow 时为 None)
+    from .vector import render_icon as _render_vector_icon
+    from .vector import icon_source as _vector_icon_source
+except Exception:
+    _render_vector_icon=None; _vector_icon_source=None
 SIGNING_MAGIC=b"APK Sig Block 42"   # 规范固定 16 字节, 紧贴中央目录之前
 def human_size(n):
     x=float(n)
@@ -252,6 +257,16 @@ class ApkReader:
                 if fb:
                     try: info.icon_bytes=zf.read(fb); info.icon_path=fb; info.icon_kind=_kind_of(fb,info.icon_bytes)
                     except Exception: pass
+                # 快速预览也兜矢量: 只在这种包(位图缺失/过小)才补解析 resources.arsc, 常包不付代价
+                if _too_small_icon(info.icon_bytes) and (icon_id or round_id) and _render_vector_icon is not None:
+                    try: have=bool(arsc.entries(icon_id or round_id))
+                    except Exception: have=False
+                    if not have:
+                        try:
+                            ab=self._first(zf,"resources.arsc")
+                            if ab is not None: arsc.parse(ab)
+                        except Exception: pass
+                    self._maybe_vector_icon(info,zf,arsc,icon_id,round_id,names,zmap)
             if full:
                 self._read_signatures(info,self.path,names,zf)
                 self._detect_packers(info,zf,names)
@@ -368,6 +383,28 @@ class ApkReader:
                 info.icon_bytes=zf.read(chosen_zip or chosen)
                 info.icon_path=chosen; info.icon_kind=_kind_of(chosen,info.icon_bytes)
             except Exception: pass
+        # 位图没有 / 太小(如混淆包里 12x12 的空白九宫格)时, 把矢量图标渲染成位图。
+        # So Novel 这类包 application@icon 一条位图都没有, 链路全是 <vector>/<adaptive-icon>。
+        ApkReader._maybe_vector_icon(info,zf,arsc,icon_id,round_id,names,zmap)
+    @staticmethod
+    def _maybe_vector_icon(info,zf,arsc,icon_id,round_id,names,zmap=None):
+        """图标字节缺失或小到没法看时, 用 <vector>/<adaptive-icon>/<layer-list> 渲染一张 216px PNG。"""
+        if not _too_small_icon(info.icon_bytes) or _render_vector_icon is None:
+            return
+        for rid in (icon_id,round_id):
+            if not rid: continue
+            try:
+                png=_render_vector_icon(zf,arsc,lambda p:_zip_name(zmap,names,p),rid)
+            except Exception:
+                png=None
+            if not png: continue
+            info.icon_bytes=png; info.icon_kind="png"
+            try:
+                src=_vector_icon_source(arsc,rid)
+            except Exception:
+                src=None
+            if src: info.icon_path=src
+            return
     @staticmethod
     def _read_signatures(info,path,names,zf):
         sig=[n for n in names if n.startswith("META-INF/") and n.upper().endswith((".RSA",".DSA",".EC"))]
@@ -432,6 +469,18 @@ def _zip_name(zmap,names,p):
     if p in names: return p
     if not zmap: return None
     return zmap.get(p.encode("utf-8", "replace"))
+
+
+def _too_small_icon(raw):
+    """图标字节为空 / 尺寸过小时返回 True。PNG 直接看像素宽高, 其它按体积粗判。"""
+    if not raw: return True
+    try:
+        if raw[:8]==b"\x89PNG\r\n\x1a\n" and len(raw)>=24:
+            w=int.from_bytes(raw[16:20],"big"); h=int.from_bytes(raw[20:24],"big")
+            return min(w,h)<32
+    except Exception:
+        pass
+    return len(raw)<1024
 
 
 def _is_bitmap(p): return p.lower().endswith((".png",".webp",".jpg",".jpeg",".gif",".bmp"))

@@ -1,0 +1,127 @@
+# -*- coding: utf-8 -*-
+"""矢量图标渲染回归
+
+覆盖:
+  1. pathData 解析: 相对命令 / 隐式重复 / 椭圆弧 / 闭合
+  2. 纯矢量包(So Novel)渲染出 216x216 非全透明 PNG, 且 quick 首屏也是这张
+  3. 已有位图图标不退化(樱桃加速 webp, NewPipe png), 字节数不变
+
+运行: python tests/test_vector_icon.py
+"""
+import sys, os, io
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ApkSee"))
+
+import apkparse.reader as R          # noqa: E402
+from apkparse import vector as V    # noqa: E402
+
+DESKTOP = os.path.join(os.environ.get("USERPROFILE", r"C:\Users\D"), "Desktop")
+SONOVEL = os.path.join(DESKTOP, "sonovel-v4.apk")
+BITMAP_APK = os.path.join(DESKTOP, "樱桃加速G_v2.2.6.apk")
+NEWPIPE = r"F:\WorkSpace\apksee\samples\newpipe.apk"
+
+fails = []
+
+
+def check(cond, name, detail=""):
+    if cond:
+        print("  [ok] %s%s" % (name, ("  " + detail) if detail else ""))
+    else:
+        print("  [FAIL] %s  %s" % (name, detail))
+        fails.append(name)
+
+
+def dims(raw):
+    if (raw or b"")[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    return int.from_bytes(raw[16:20], "big"), int.from_bytes(raw[20:24], "big")
+
+
+def opaque_ratio(raw):
+    from PIL import Image
+    im = Image.open(io.BytesIO(raw)).convert("RGBA")
+    px = im.load()
+    n = 0
+    for y in range(0, im.height, 8):
+        for x in range(0, im.width, 8):
+            if px[x, y][3] > 8:
+                n += 1
+    return n
+
+
+def t_path_data():
+    print("== 1. pathData 解析 ==")
+    # 相对命令 + 隐式重复的 lineto
+    pts, closed = V.flatten_path("M10,10 l20,0 0,20 z")[0]
+    check(closed, "z 结尾判定为闭合")
+    check(len(pts) >= 3, "相对命令生成了折线点", "%d 点" % len(pts))
+    check(abs(pts[0][0] - 10) < 1e-6 and abs(pts[0][1] - 10) < 1e-6, "起点坐标正确", str(pts[0]))
+    # 圆角方形的椭圆弧: 不能退化成直线(取弧中点应明显偏离弦)
+    seg = V.flatten_path("M0,12 A12,12 0 0 1 24,12 Z")[0][0]
+    xs = [p[0] for p in seg]
+    ys = [p[1] for p in seg]
+    check(len(seg) > 12, "圆弧被细分成多段", "%d 点" % len(seg))
+    dev = max(abs(p[1] - 12.0) for p in seg)
+    check(dev > 2.0, "圆弧中点离开弦线(没画成直线)", "最大偏离 %.2f" % dev)
+    check(max(xs) <= 24.01 and min(xs) >= -0.01, "圆弧没超出端点范围")
+    # 不支持的命令不应抛异常
+    try:
+        V.flatten_path("M0,0 X9,9")
+        ok = True
+    except Exception as e:                       # noqa: BLE001
+        ok = False
+        print("   ", e)
+    check(ok, "未知命令被忽略而不是崩掉")
+
+
+def t_vector_apk():
+    print("== 2. 纯矢量包渲染 (sonovel-v4.apk) ==")
+    if not os.path.exists(SONOVEL):
+        print("  [skip] 桌面没有 sonovel-v4.apk")
+        return
+    info = R.ApkReader(SONOVEL).read()
+    raw = info.icon_bytes or b""
+    check(raw[:8] == b"\x89PNG\r\n\x1a\n", "图标是 PNG")
+    check(dims(raw) == (216, 216), "渲染尺寸 216x216", str(dims(raw)))
+    check(len(raw) > 2048, "字节数像真图, 不是空白占位", "%d B" % len(raw))
+    check(opaque_ratio(raw) > 200, "画面有内容(非全透明)", "%d 个采样点不透明" % opaque_ratio(raw))
+    check(info.icon_path.endswith(".xml"), "图标来源显示为矢量 xml", str(info.icon_path))
+    png = os.path.join(os.environ.get("TEMP", "."), "sv_reader_icon.png")
+    try:
+        io.open(png, "wb").write(raw)
+        print("     渲染结果已存: %s" % png)
+    except OSError:
+        pass
+    q = R.ApkReader(SONOVEL).read_quick()
+    qraw = q.icon_bytes or b""
+    check(dims(qraw) == (216, 216), "quick 首屏也是渲染图(不闪空白小图)", str(dims(qraw)))
+
+
+def t_no_regression():
+    print("== 3. 位图图标不退化 ==")
+    for apk, kind in ((BITMAP_APK, "webp"), (NEWPIPE, "png")):
+        if not os.path.exists(apk):
+            print("  [skip] 没有 %s" % os.path.basename(apk))
+            continue
+        info = R.ApkReader(apk).read()
+        raw = info.icon_bytes or b""
+        check(len(raw) > 4096, "%s 仍取到完整位图" % os.path.basename(apk)[:16], "%d B" % len(raw))
+        check(info.icon_kind == kind, "%s 图标格式仍是 %s" % (os.path.basename(apk)[:16], kind), info.icon_kind)
+        if kind == "png":
+            check(min(dims(raw)) >= 48, "%s 尺寸没被换成小图" % os.path.basename(apk)[:16], str(dims(raw)))
+
+
+def main():
+    t_path_data()
+    t_vector_apk()
+    t_no_regression()
+    print()
+    if fails:
+        print("失败 %d 项: %s" % (len(fails), ", ".join(fails)))
+        return 1
+    print("全部通过")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

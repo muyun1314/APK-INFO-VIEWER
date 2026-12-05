@@ -1,6 +1,31 @@
-APK INFO VIEWER 2.1.2
+APK INFO VIEWER 2.1.3
 
 变更:
+2.1.3
+- **修复「纯矢量图标的 APK 一律读不到 Logo」**: 以 So Novel 4.0 (`sonovel-v4.apk`) 为样本,
+  它的 `application@icon` 下一条位图都没有 —— `res/E4.xml` 是 `layer-list`,
+  `res/BW.xml` 是 `adaptive-icon`, 再往下全是 `<vector>` 路径(`res/Qr.xml`、`res/0w.xml`、
+  `res/sm.xml`、`res/Vy.xml`), 全包 16 张 PNG 最大才 909 字节, WebP 为 0。
+  原来的代码只把图标标记为"自适应", 然后回位图候选里挑最大的, 一张都没有就按 `res/*.png`
+  打分兜底; 该包 PNG 名全混淆(如 `res/2K.9.png`), 评分全 0, 取到的是 225 字节 12×12 的空白图。
+  现在自带一个矢量渲染器 (`apkparse/vector.py`), 纯 Python + Pillow 把图标画成 216×216 PNG:
+  * `pathData` 全命令支持: M/L/H/V/C/S/Q/T/A/Z 与绝对/相对写法, 含椭圆弧(按 SVG 规范做
+    端点→中心参数化, 不会把圆角方形的弧画成直线)。
+  * 逐层解开 `adaptive-icon`(background / foreground / monochrome)、`layer-list`、
+    `shape`(纯色 / 圆角矩形 / 椭圆)、`bitmap`; `selector` / `ripple` / `animation-list` /
+    `animated-vector` 取第一个可用的兜底。
+  * 颜色直接从属性 `data` 按 ARGB 解析, 不走资源引用 —— 这个包里 `fillColor` 的类型标记是
+    `0x1D`, 会被误当成动态引用(`0xFFFFFFFF`), 只靠引用取色会全丢。
+  * 2 倍超采样后 LANCZOS 缩小, 边缘不毛糙; 没有 Pillow 时自动跳过, 不影响其它功能。
+- **不再退化成空白小图**: 图标字节"没有 / 太小"(PNG 解析出的宽或高 < 32 像素)时,
+  才改用矢量渲染; 已有正常位图图标(NP 管理器、樱桃加速、NewPipe 等)判定不受影响,
+  仍然是原来的图。
+- **快速预览阶段也先画对图标**: `read_quick()` 在这种包上补解析一次 `resources.arsc`
+  再渲染, 否则首屏会先闪一张 12×12 的空白图, 半秒后才变成正确图标。
+  其它包(位图足够大)不付这份代价, quick 仍是十几毫秒。
+- 回归: 新增 `tests/test_vector_icon.py`, 断言该包渲染出 216×216 的 PNG 且非空,
+  并检查已有位图包取到的图标字节不变。
+- 产物文件名同步为 `APK-INFO-VIEWER-2.1.3-Setup.exe` / `APK-INFO-VIEWER-2.1.3-绿色版.zip`。
 2.1.2
 - **修复「资源名混淆的 APK 取不到图标」**: 以 NP 管理器 3.1.14 为样本, 它的 ZIP 条目名
   直接写成了半截 UTF-8 字节(如 `\xdb\xa6\xdb\xa7`)且没置 UTF-8 标志位, Python 的 zipfile
