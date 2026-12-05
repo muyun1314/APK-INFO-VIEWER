@@ -59,16 +59,22 @@ def _num(a):
 
 
 def _color_of(dt, data):
+    """Android 的颜色打包是高字节在前(AA RR GG BB), 这里统一返回 (R,G,B,A)。
+
+    注意: AXML 里 fillColor 的类型标记常常是 0x1D(resolved 后是 0x1C), 而 0x1C
+    才是带 alpha 的 ARGB8 —— 两者都按 AA RR GG BB 取, 区别只在"alpha 字节为 0 时
+    0x1D 视为不透明", 否则会把纯绿色解成半透明粉色。
+    """
     if dt == 0x1C:                       # ARGB8
-        return ((data >> 24) & 0xFF, (data >> 16) & 0xFF, (data >> 8) & 0xFF, data & 0xFF)
+        return ((data >> 16) & 0xFF, (data >> 8) & 0xFF, data & 0xFF, (data >> 24) & 0xFF)
     if dt == 0x1D:                       # RGB8 (高字节为 0 时按不透明)
         a = (data >> 24) & 0xFF
-        return (a if a else 255, (data >> 16) & 0xFF, (data >> 8) & 0xFF, data & 0xFF)
+        return ((data >> 16) & 0xFF, (data >> 8) & 0xFF, data & 0xFF, a if a else 255)
     if dt == 0x1E:                       # ARGB4
-        return ((data >> 12 & 0xF) * 17, (data >> 8 & 0xF) * 17,
-                (data >> 4 & 0xF) * 17, (data & 0xF) * 17)
+        return ((data >> 8 & 0xF) * 17, (data >> 4 & 0xF) * 17,
+                (data & 0xF) * 17, (data >> 12 & 0xF) * 17)
     if dt == 0x1F:                       # RGB4
-        return (255, (data >> 8 & 0xF) * 17, (data >> 4 & 0xF) * 17, (data & 0xF) * 17)
+        return ((data >> 8 & 0xF) * 17, (data >> 4 & 0xF) * 17, (data & 0xF) * 17, 255)
     return None
 
 

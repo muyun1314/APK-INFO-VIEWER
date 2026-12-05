@@ -74,6 +74,36 @@ def t_path_data():
     check(ok, "未知命令被忽略而不是崩掉")
 
 
+def t_colors():
+    print("== 1b. 颜色解包 ==")
+    # 高字节=alpha, 低三字节=R,G,B; 必须返回 (R,G,B,A), 不能把 alpha 塞到 R 位
+    check(V._color_of(0x1D, 0xFF1F6F5C) == (31, 111, 92, 255), "0x1D 深绿解成 (31,111,92,255)",
+          str(V._color_of(0x1D, 0xFF1F6F5C)))
+    check(V._color_of(0x1D, 0xFFE3F4EE) == (227, 244, 238, 255), "0x1D 浅绿解成 (227,244,238,255)",
+          str(V._color_of(0x1D, 0xFFE3F4EE)))
+    check(V._color_of(0x1D, 0x00FF0000) == (255, 0, 0, 255), "0x1D 高字节为 0 时不透明")
+    check(V._color_of(0x1C, 0x80FF0000) == (255, 0, 0, 128), "0x1C 半透明红 alpha 正确",
+          str(V._color_of(0x1C, 0x80FF0000)))
+    check(V._color_of(0x1E, 0xF123) == (17, 34, 51, 255), "0x1E ARGB4",
+          str(V._color_of(0x1E, 0xF123)))
+    check(V._color_of(0x1F, 0x0ABC) == (170, 187, 204, 255), "0x1F RGB4",
+          str(V._color_of(0x1F, 0x0ABC)))
+
+
+def dominant(raw):
+    from PIL import Image
+    im = Image.open(io.BytesIO(raw)).convert("RGB")
+    im = im.resize((32, 32))
+    px = im.load()
+    cols = {}
+    for y in range(32):
+        for x in range(32):
+            c = px[x, y]
+            key = (c[0] // 24 * 24, c[1] // 24 * 24, c[2] // 24 * 24)
+            cols[key] = cols.get(key, 0) + 1
+    return max(cols.items(), key=lambda kv: kv[1])
+
+
 def t_vector_apk():
     print("== 2. 纯矢量包渲染 (sonovel-v4.apk) ==")
     if not os.path.exists(SONOVEL):
@@ -86,6 +116,9 @@ def t_vector_apk():
     check(len(raw) > 2048, "字节数像真图, 不是空白占位", "%d B" % len(raw))
     check(opaque_ratio(raw) > 200, "画面有内容(非全透明)", "%d 个采样点不透明" % opaque_ratio(raw))
     check(info.icon_path.endswith(".xml"), "图标来源显示为矢量 xml", str(info.icon_path))
+    bg = dominant(raw)
+    check(bg[0][1] > bg[0][0] and bg[0][1] > bg[0][2], "主色是绿色系(不是把绿解成粉)",
+          "主色 %s 占 %d/1024" % (bg[0], bg[1]))
     png = os.path.join(os.environ.get("TEMP", "."), "sv_reader_icon.png")
     try:
         io.open(png, "wb").write(raw)
@@ -113,6 +146,7 @@ def t_no_regression():
 
 def main():
     t_path_data()
+    t_colors()
     t_vector_apk()
     t_no_regression()
     print()
