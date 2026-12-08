@@ -192,7 +192,7 @@ def main():
     print("\n== 4. 语言偏好持久化 ==")
     app._apply_lang("ko")
     check(mod._pref_get("Lang") == "ko", "语言偏好已写入注册表")
-    app.destroy()
+    app._on_close()
 
     app2 = mod.ApkViewer()
     app2.withdraw()
@@ -259,7 +259,7 @@ def main():
     check(mod.CUR_THEME == "teal", "手选配色立即生效", mod.CUR_THEME)
 
     print("\n== 8. 收尾 ==")
-    app2.destroy()
+    app2._on_close()
     deltree(TEST_KEY)
     check(True, "测试键已清理")
 

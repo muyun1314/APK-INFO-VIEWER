@@ -58,6 +58,57 @@ def t_rename_suffix():
               "%s 分发判定与还原口径一致" % name)
 
 
+def t_png_flat_no_pil():
+    print("== 3c. 无 Pillow 时的纯色 PNG 判定 ==")
+    from apkparse import reader as R
+    import struct, zlib
+    from PIL import Image, ImageDraw
+
+    def png_bytes(mode, size=(512, 512), color=None, draw=None):
+        buf = io.BytesIO()
+        im = Image.new(mode, size, color)
+        if draw:
+            draw(ImageDraw.Draw(im))
+        im.save(buf, "PNG")
+        return buf.getvalue()
+
+    flat_rgba = png_bytes("RGBA", color=(66, 133, 244, 255))
+    flat_rgb = png_bytes("RGB", color=(66, 133, 244))
+    flat_gray = png_bytes("L", color=128)
+
+    # 造一张"小体积但有内容"的图: 32x32 三色色块, 压完只有几百字节
+    def paint(d):
+        d.rectangle([0, 0, 31, 31], fill=(255, 0, 0, 255))
+        d.rectangle([0, 0, 15, 15], fill=(0, 255, 0, 255))
+        d.rectangle([16, 16, 31, 31], fill=(0, 0, 255, 255))
+    busy = png_bytes("RGBA", size=(32, 32), color=(0, 0, 0, 255), draw=paint)
+
+    saved = sys.modules.get("PIL", None)
+    sys.modules["PIL"] = None              # 让 from PIL import Image 抛 ImportError
+    try:
+        check(R._png_is_flat(flat_rgba), "纯色 RGBA PNG 判为同色",
+              "%d B" % len(flat_rgba))
+        check(R._png_is_flat(flat_rgb), "纯色 RGB PNG 判为同色", "%d B" % len(flat_rgb))
+        check(R._png_is_flat(flat_gray), "纯色灰度 PNG 判为同色", "%d B" % len(flat_gray))
+        check(not R._png_is_flat(busy), "三色小图不判为同色", "%d B" % len(busy))
+        check(R._icon_is_blank(flat_rgba), "无 Pillow 时 _icon_is_blank 仍认得出纯色图")
+        check(not R._icon_is_blank(busy), "无 Pillow 时有内容的图不当成空白")
+    finally:
+        if saved is None:
+            sys.modules.pop("PIL", None)
+        else:
+            sys.modules["PIL"] = saved
+
+
+def t_png_flat_has_pil():
+    print("== 3d. 装了 Pillow 时同色判定照旧 ==")
+    from apkparse import reader as R
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGBA", (512, 512), (66, 133, 244, 255)).save(buf, "PNG")
+    check(R._icon_is_blank(buf.getvalue()), "Pillow 分支也认得出 512 纯色图")
+
+
 def t_settings_title():
     print("== 2. 设置窗口单实例不依赖中文标题 ==")
     m = load_main()
@@ -212,7 +263,7 @@ def t_idsig_stem():
 
 
 def t_dex_budget():
-    print("== 6. dex 扫描总内存上限 ==")
+    print("== 6. dex 扫描总内存上限(硬上限) ==")
     from apkparse import reader as R
     d = tempfile.mkdtemp()
     p = os.path.join(d, "big.apk")
@@ -225,6 +276,19 @@ def t_dex_budget():
     used = sum(len(b) for b in s.blobs)
     check(used <= R._DexScout._BUDGET * 1.05, "12 个 9MB dex 的驻留量不超预算",
           "%.1f MB" % (used / 1048576.0))
+
+    # 100 个 dex: 每个保底 256KB 的老写法会突破预算(实测约 50MB), 现在必须是硬上限
+    p2 = os.path.join(d, "many.apk")
+    chunk = b"\x00" * (4 * 1024 * 1024)
+    with zipfile.ZipFile(p2, "w", zipfile.ZIP_DEFLATED) as z:
+        for i in range(100):
+            z.writestr("classes%d.dex" % i if i else "classes.dex", chunk)
+    with zipfile.ZipFile(p2) as z:
+        s2 = R._DexScout(z, z.namelist())
+    used2 = sum(len(b) for b in s2.blobs)
+    check(used2 <= R._DexScout._BUDGET, "100 个 dex 也不突破 24MB 硬上限",
+          "%.1f MB" % (used2 / 1048576.0))
+    check(len(s2.blobs) > 0, "达到上限前还是扫了头几个 dex", "%d 段" % len(s2.blobs))
 
 
 def t_placeholder_numeric():
@@ -243,15 +307,57 @@ def t_sanitize():
     check(m._sanitize("a/b:c") == "a_b_c", "非法字符换成下划线", m._sanitize("a/b:c"))
 
 
+def t_pref_error_thread():
+    print("== 9. 设置写入失败: 只记账, 由主线程弹窗 ==")
+    m = load_main()
+    real_write = m._pref_write_raw
+
+    def boom(name, value):
+        raise OSError("模拟只读目录")
+    m._pref_write_raw = boom
+    try:
+        ok = m._pref_set("Theme", "blue")
+    finally:
+        m._pref_write_raw = real_write
+    check(ok is False, "写入失败时返回 False", str(ok))
+    check(len(m._PREF_ERRORS) == 1, "失败信息只记进队列, 没有直接弹窗",
+          "%d 条" % len(m._PREF_ERRORS))
+    check(m._PREF_ERR_SHOWN[0] is False, "弹窗标记未被后台路径置位")
+
+    shown = []
+    real_box = m.messagebox.showwarning
+    m.messagebox.showwarning = lambda *a, **k: shown.append(a)
+    try:
+        m._flush_pref_errors()
+    finally:
+        m.messagebox.showwarning = real_box
+    check(len(shown) == 1, "主线程那一步才真的弹窗", "%d 次" % len(shown))
+    check(m._PREF_ERR_SHOWN[0] is True, "弹过一次后不再重复")
+    m._flush_pref_errors()
+    check(len(shown) == 1, "队列已清空, 不会再弹")
+
+
+def t_install_to_gate():
+    print("== 10. --install-to 用目录布局判安装包 ==")
+    src = open(os.path.join(ROOT, "ApkSee", "apksee.pyw"), encoding="utf-8").read()
+    check("_is_setup_package()" in src, "主流程按 _is_setup_package() 判断")
+    check("exe_name != APP_EXE_NAME.lower()" not in src,
+          "不再用 exe 文件名当判据(改名就失灵)")
+
+
 def main():
     t_rename_suffix()
     t_settings_title()
     t_group_matrix()
     t_signing_block_locator()
     t_idsig_stem()
+    t_png_flat_no_pil()
+    t_png_flat_has_pil()
     t_dex_budget()
     t_placeholder_numeric()
     t_sanitize()
+    t_pref_error_thread()
+    t_install_to_gate()
     print()
     if fails:
         print("失败 %d 项: %s" % (len(fails), fails))

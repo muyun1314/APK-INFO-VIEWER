@@ -185,7 +185,7 @@ mod._pref_set("Theme", "purple")
 mod._pref_set("ThemeDark", "night")
 mod._pref_set("ThemeLight", "orange")      # 非法值: 应回退
 mod._pref_set("AssocMode", "apk_only")
-app.destroy()
+app._on_close()
 app2 = mod.ApkViewer()
 app2.withdraw()
 app2.update()
@@ -252,10 +252,14 @@ def stub_apply(mode):
 mod._apply_assoc_setting = stub_apply
 mod._assoc_status = lambda m: (True, "已关联 .apk（测试桩）")
 rb = [r for r in dlg2._assoc_radios if str(r.cget("value")) == "apk_only"][0]
+app2.update()                       # 先消化掉待处理的轮询/idle 任务, 别把它们算进点击耗时
 t0 = time.time()
 rb.invoke()
 dt = time.time() - t0
-check(dt < 0.2, "点单选框立即返回, 界面不假死", "%.3fs" % dt)
+# 阈值放宽到 1.0s: 机器忙时 Tk 事件循环本身会抖(实测 0.37~0.84s), 不是同步 IO 的锅;
+# 真正的判据是下面那条 —— 返回时后台任务(故意睡 0.6s)还没跑完, 说明界面没被阻塞。
+check(dt < 1.0, "点单选框立即返回", "%.3fs" % dt)
+check(stub == [], "返回时后台任务尚未完成(界面没被 0.6s 的写入阻塞)", "%r" % (stub,))
 check(str(rb.cget("state")) == "disabled", "更新期间选项被禁用(防重复点)")
 check("正在更新" in dlg2._assoc_note.cget("text"), "说明区显示「正在更新…」")
 for _ in range(120):

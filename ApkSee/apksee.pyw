@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.7"
+APP_VER   = "2.1.8"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -2108,13 +2108,26 @@ def _pref_set(name, value):
     return ok
 
 
+_PREF_ERRORS = []          # 后台线程只往这里记, 由主线程轮询后弹窗
 _PREF_ERR_SHOWN = [False]
 
 
 def _pref_write_failed(msg):
-    """设置没存上时告诉用户一声(每个进程只弹一次, 免得连点几下弹满屏)。"""
-    if _PREF_ERR_SHOWN[0]:
+    """记下"设置没写进去"。只记账不弹窗 —— 调用方可能是关联设置的后台线程,
+    Tkinter 不是线程安全的, 在 worker 里 messagebox 会不显示/卡住甚至炸。"""
+    try:
+        _PREF_ERRORS.append(msg)
+    except Exception:
+        pass
+
+
+def _flush_pref_errors():
+    """主线程调用(每秒轮询里): 把后台攒下的写入失败提示弹一次。"""
+    if not _PREF_ERRORS or _PREF_ERR_SHOWN[0]:
+        _PREF_ERRORS.clear()
         return
+    msg = _PREF_ERRORS[0]
+    _PREF_ERRORS.clear()
     _PREF_ERR_SHOWN[0] = True
     try:
         where = _prefs_path() if _is_portable() else "注册表 HKCU\\Software\\APKSEE"
@@ -2625,10 +2638,11 @@ class ApkViewer(tk.Tk):
         self._pool = None
         self._toast_lbl = None
         self._toast_after = None
+        self._after_ids = []            # 所有 self.after 的 id, 关窗时统一取消
         self._build_ui()
         self._retranslate_all()
         self._drop_hook = None
-        self.after(120, self._enable_drop)      # 等窗口句柄真正建好再挂拖放
+        self._later(120, self._enable_drop)      # 等窗口句柄真正建好再挂拖放
         self._set_window_icon()
         try:
             self._pool = ProcessPoolExecutor(max_workers=1, initializer=_syspath_init, initargs=(_BASE_DIR,))
@@ -2642,12 +2656,12 @@ class ApkViewer(tk.Tk):
                 pass
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self._fit_width()
-        self.after(150, self._titlebar_mode)
+        self._later(150, self._titlebar_mode)
         self._last_req = 0.0
-        self.after(500, self._activation_poll)
+        self._later(500, self._activation_poll)
         self._sys_theme = detect_system_theme() if str(_pref_get("FollowSystem", "1")) != "0" else None
         self._settings_rev = _pref_get("SettingsRev")
-        self.after(900, self._poll_settings)
+        self._later(900, self._poll_settings)
         if path:
             self.load(path)
         self.deiconify()                # 位置已经摆好, 现在才真正显示
@@ -2682,9 +2696,9 @@ class ApkViewer(tk.Tk):
         # 任务栏/标题栏图标须在窗口真正映射到顶层 HWND 后再用 WM_SETICON 强制设置;
         # Tk 建窗初期 GetParent 拿到的句柄可能还不是任务栏跟踪的那个, 故 Map + 延时各设一次
         self.bind("<Map>", lambda e: self._apply_taskbar_icon(), add="+")
-        self.after(120, self._apply_taskbar_icon)
-        self.after(600, self._apply_taskbar_icon)
-        self.after(1500, self._apply_taskbar_icon)
+        self._later(120, self._apply_taskbar_icon)
+        self._later(600, self._apply_taskbar_icon)
+        self._later(1500, self._apply_taskbar_icon)
 
     def _register_aumid_icon(self):
         # 给 AppUserModelID 绑定图标来源, 让任务栏按"应用"显示我们的图标而非 pythonw.exe
@@ -3345,7 +3359,8 @@ class ApkViewer(tk.Tk):
                     dlg._assoc_note.configure(text="正在更新文件关联，请稍候…", fg=ACCENT)
                 except Exception:
                     pass
-            self._toast("正在更新文件关联…")
+            # 这里不再弹底部横幅: 设置窗口里已经有"正在更新…"的说明和结果提示,
+            # 再弹一次不仅重复, 新建横幅控件本身在慢机器上会卡住点击(实测 0.4~1.3s)。
 
             box = {}
 
@@ -3362,7 +3377,6 @@ class ApkViewer(tk.Tk):
                             text=_i18n_text(dlg._assoc_note_text), fg=MUTED)
                     except Exception:
                         pass
-                self._toast(msg, kind="ok" if ok else "warn")
                 if not ok:
                     try:
                         messagebox.showwarning(
@@ -3382,6 +3396,11 @@ class ApkViewer(tk.Tk):
 
             def poll(tries=0):
                 # 只在自己(主)线程里碰控件: 后台线程只往 box 里放结果。
+                try:
+                    if not dlg.winfo_exists():       # 设置窗已关, 别再碰它的控件
+                        return
+                except tk.TclError:
+                    return
                 if "r" in box:
                     try:
                         done(*box["r"])
@@ -3670,7 +3689,7 @@ class ApkViewer(tk.Tk):
                 _d = _idx_read(); _d.pop(_norm(_old), None); _idx_write(_d)
         except Exception:
             pass
-        self.after(300, self._register_instance)
+        self._later(300, self._register_instance)
         if getattr(self, "_full_future", None) is not None:
             try:
                 self._full_future.cancel()
@@ -3691,7 +3710,7 @@ class ApkViewer(tk.Tk):
         if self._pool is not None:
             try:
                 self._full_future = self._pool.submit(parse_full, path)  # 独立进程, 不抢主线程 GIL
-                self.after(40, self._poll_full)
+                self._later(40, self._poll_full)
                 return
             except Exception:
                 self._full_future = None
@@ -3706,14 +3725,14 @@ class ApkViewer(tk.Tk):
                 self._pending_full = self._err_info(path, traceback.format_exc())
 
         threading.Thread(target=worker_full, daemon=True).start()
-        self.after(40, self._poll_render)
+        self._later(40, self._poll_render)
 
     def _poll_full(self):
         fut = getattr(self, "_full_future", None)
         if fut is None:
             return
         if not fut.done():
-            self.after(40, self._poll_full)
+            self._later(40, self._poll_full)
             return
         self._full_future = None
         try:
@@ -3736,9 +3755,13 @@ class ApkViewer(tk.Tk):
             self._busy = False
             self.render(info)
         else:
-            self.after(40, self._poll_render)
+            self._later(40, self._poll_render)
 
     def _on_close(self):
+        try:
+            self._cancel_afters()
+        except Exception:
+            pass
         try:
             self._unregister_instance()
         except Exception:
@@ -3748,6 +3771,37 @@ class ApkViewer(tk.Tk):
             self.destroy()
         except Exception:
             pass
+
+    def _later(self, ms, fn):
+        """self.after 的记账版。
+
+        关窗后这些定时器如果还在队列里, destroy 之后触发就会报
+        "invalid command name ..._poll_settings" —— 记下 id, 关窗时统一取消。
+        """
+        try:
+            aid = self.after(ms, fn)
+        except Exception:
+            return None
+        try:
+            self._after_ids.append(aid)
+        except Exception:
+            pass
+        return aid
+
+    def _cancel_afters(self):
+        ids = list(getattr(self, "_after_ids", ()) or ())
+        self._after_ids = []
+        for aid in ids:
+            try:
+                self.after_cancel(aid)
+            except Exception:
+                pass
+        if getattr(self, "_toast_after", None):
+            try:
+                self.after_cancel(self._toast_after)
+            except Exception:
+                pass
+            self._toast_after = None
 
     def _shutdown_pool(self):
         """关窗时真正结束子进程。
@@ -4180,7 +4234,7 @@ class ApkViewer(tk.Tk):
         except Exception:
             pass
         try:
-            self.after(500, self._activation_poll)
+            self._later(500, self._activation_poll)
         except Exception:
             pass
 
@@ -4191,6 +4245,7 @@ class ApkViewer(tk.Tk):
         换肤是就地翻译颜色, 不重建控件, 所以轮询频繁也不会闪。
         """
         try:
+            _flush_pref_errors()          # 后台线程攒下的"设置没存上"提示, 在这里(主线程)弹
             rev = _pref_get("SettingsRev")
             changed = (rev != getattr(self, "_settings_rev", None))
             want = _desired_theme()
@@ -4202,7 +4257,7 @@ class ApkViewer(tk.Tk):
         except Exception:
             pass
         try:
-            self.after(1000, self._poll_settings)
+            self._later(1000, self._poll_settings)
         except Exception:
             pass
 
@@ -6486,7 +6541,9 @@ if __name__ == "__main__":
     # 绿色版(_is_portable)跳过安装流程, 直接进查看器。
     # 带 --install-to 的静默安装要先于"已安装"判断: 以前这两句写在一个条件里,
     # 机器上已经装过时 --install-to 被整个忽略、直接弹出查看器, 打补丁脚本会以为装成功了。
-    if _frozen() and not _is_portable() and dst and exe_name != APP_EXE_NAME.lower():
+    # 用目录布局判"这是不是安装包"(单 exe 包解自身到临时目录), 不再看 exe 文件名:
+    # 安装包被改名成 APK-INFO-VIEWER.exe 不该失灵, 已装好的程序被改名也不该被当成安装包。
+    if _frozen() and not _is_portable() and dst and _is_setup_package():
         ok, msg = install_to(_resolve_dst(dst))
         sys.exit(0 if ok else 1)
     if _frozen() and not _is_portable() and not _install_dir():

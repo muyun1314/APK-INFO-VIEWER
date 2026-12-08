@@ -523,12 +523,17 @@ def _icon_is_blank(raw):
 
 
 def _png_is_flat(raw):
-    """只用标准库判断 PNG 是否整张同色: 解 IDAT, 看头几行的字节取值。"""
+    """只用标准库判断 PNG 是否整张同色(≤2 种颜色)。
+
+    注意: 不能拿"解压后字节的种类数"当判据 —— 每行开头有 1 个 filter 字节,
+    RGBA 每像素 4 个通道, 即便是纯色图, 字节种类也可能有四五种。必须按 filter
+    逐行还原成真实像素, 再数颜色。
+    """
     if raw[:8] != b"\x89PNG\r\n\x1a\n":
         return False
     try:
         import struct, zlib
-        pos = 8; idat = b""; ihdr = None
+        pos = 8; idat = []; ihdr = None
         while pos + 8 <= len(raw):
             ln = struct.unpack(">I", raw[pos:pos + 4])[0]
             typ = raw[pos + 4:pos + 8]
@@ -536,19 +541,56 @@ def _png_is_flat(raw):
             if typ == b"IHDR":
                 ihdr = struct.unpack(">IIBBBBB", body[:13])
             elif typ == b"IDAT":
-                idat += body
+                idat.append(body)
             elif typ == b"IEND":
                 break
             pos += 12 + ln
         if not ihdr:
             return False
-        w, h, bd, ct = ihdr[0], ihdr[1], ihdr[2], ihdr[3]
-        if bd != 8 or ct not in (0, 2, 4, 6):
+        w, h, bd, ct, _comp, _filt, inter = ihdr
+        if bd != 8 or ct not in (0, 2, 4, 6) or inter != 0:
+            return False                   # 调色板/低位深/隔行: 让调用方回退(极小概率)
+        if w <= 0 or w > 4096:
             return False
-        ch = {0: 1, 2: 3, 4: 2, 6: 4}[ct]
-        row = w * ch + 1                      # 每行前面多一个 filter 字节
-        data = zlib.decompressobj().decompress(idat, row * 4 + 64)
-        return len(set(data[:row * 3])) <= 3
+        ch = {0: 1, 2: 3, 4: 2, 6: 4}[ct]   # 每像素字节数(灰度/RGB/灰度+A/RGBA)
+        rows = min(h, 64)                  # 只看前 64 行足够判断纯色, 也省时间
+        need = (w * ch + 1) * rows
+        data = zlib.decompressobj().decompress(b"".join(idat), need)
+        if len(data) < need:
+            return False
+        prev = bytes(w * ch)
+        colors = set()
+        p = 0
+        for _r in range(rows):
+            ft = data[p]; p += 1
+            line = bytearray(data[p:p + w * ch]); p += w * ch
+            if ft == 1:                                  # Sub
+                for i in range(ch, len(line)):
+                    line[i] = (line[i] + line[i - ch]) & 0xFF
+            elif ft == 2:                                # Up
+                for i in range(len(line)):
+                    line[i] = (line[i] + prev[i]) & 0xFF
+            elif ft == 3:                                # Average
+                for i in range(len(line)):
+                    a = line[i - ch] if i >= ch else 0
+                    line[i] = (line[i] + ((a + prev[i]) >> 1)) & 0xFF
+            elif ft == 4:                                # Paeth
+                for i in range(len(line)):
+                    a = line[i - ch] if i >= ch else 0
+                    b = prev[i]
+                    c = prev[i - ch] if i >= ch else 0
+                    pp = a + b - c
+                    pa, pb, pc = abs(pp - a), abs(pp - b), abs(pp - c)
+                    pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                    line[i] = (line[i] + pr) & 0xFF
+            elif ft != 0:
+                return False
+            prev = line
+            for x in range(0, w * ch, ch):
+                colors.add(bytes(line[x:x + ch]))
+                if len(colors) > 2:
+                    return False
+        return len(colors) <= 2
     except Exception:
         return False
 
@@ -573,19 +615,30 @@ class _DexScout:
                 except Exception: size=0
                 self.total+=size
                 if size: dex.append((n,size))
-        win=self._MAX
-        if dex and len(dex)*2*win>self._BUDGET:
-            win=max(256*1024, self._BUDGET//(len(dex)*2))
-        for n,size in dex:
+        win_cap = self._MAX
+        budget = self._BUDGET                 # 这是硬上限: 减到 0 就彻底停读
+        n = len(dex)
+        for i, (name, size) in enumerate(dex):
+            allot = budget // (n - i)         # 余量均分给还没扫的 dex
+            per = min(win_cap, allot // 2)    # 头尾各 per 字节
+            if per <= 0:
+                break                         # 预算见底, 剩下的 dex 宁可不扫
+            read = 0
             try:
-                with zf.open(n) as fh:
-                    self.blobs.append(fh.read(min(size,win)))
-                    if size>win:
-                        try:
-                            fh.seek(size-win)
-                            self.blobs.append(fh.read(win))
-                        except Exception: pass
-            except Exception: pass
+                with zf.open(name) as fh:
+                    head = fh.read(min(size, per))
+                    self.blobs.append(head)
+                    read += len(head)
+                    if size > per and budget > read:
+                        rest = min(per, budget - read, size - per)
+                        if rest > 0:
+                            fh.seek(size - rest)
+                            tail = fh.read(rest)
+                            self.blobs.append(tail)
+                            read += len(tail)
+            except Exception:
+                pass
+            budget -= read
     def hit(self,pat):
         r=self.cache.get(pat)
         if r is None:
