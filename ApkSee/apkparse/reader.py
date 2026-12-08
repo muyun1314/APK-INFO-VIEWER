@@ -432,11 +432,21 @@ class ApkReader:
             if not blk: continue
             der=_extract_block_cert(blk,v3)
             if der: block_certs[pid]=der
+        # 只有 v2+ 签名的包(Google Play 常见)没有 META-INF/*.RSA, 证书得从签名块里取,
+        # 否则签名页的证书栏是空的, 下面的启发式也没有主体可用
+        if not info.cert and block_certs:
+            for pid in (V31_BLOCK,V3_BLOCK,V2_BLOCK):
+                der=block_certs.get(pid)
+                if not der: continue
+                try:
+                    p=parse_certificate(der); p.pop("cert_der",None); info.cert=dict(p); break
+                except Exception: pass
         info.signing_consistency=_check_signing_consistency(
             v1_certs,block_certs,
             target_sdk=info.target_sdk,
             cert_info=dict(info.cert,_has_v2=info.sign_v2 or info.sign_v3 or info.sign_v31,
-                           _scan_ok=scan_ok))
+                           _scan_ok=scan_ok),
+            injection=_scan_injection(names))
 def _zip_raw_key(zi):
     """ZIP 条目名的原始字节。未置 UTF-8 标志位(0x800)时 zipfile 按 cp437 解码, 再编码回去即原字节。"""
     try:
@@ -607,12 +617,23 @@ def _extract_block_cert(block, v3=False):
         return der or None
     except Exception:
         return None
-def _check_signing_consistency(v1_certs,block_certs,target_sdk=None,cert_info=None):
+def _check_signing_consistency(v1_certs,block_certs,target_sdk=None,cert_info=None,
+                               injection=()):
     """比对各签名渠道的证书 + 破解版启发式。返回 dict:
     status: 'ok' 一致 / 'mismatch' 渠道证书不一致 / 'suspicious' 疑似重签名(破解版)
             / 'single' 仅一种渠道 / 'none' 无签名
+    kind:   'resign' 自签/重签名 / 'inject' 运行时注入 / 'both' 两者都有
     detail: 人类可读说明 (证据列表)"""
-    import hashlib, time
+    import hashlib
+    # 同一种框架的多个 so 合成一条, 否则 Frida 一装就刷 6 行
+    grouped={}
+    for p,fw,strong in injection:
+        grouped.setdefault(fw,[strong,[]])[1].append(p)
+    inj=[]; inj_weak=[]
+    for fw,(strong,ps) in grouped.items():
+        head=", ".join(ps[:2]) + (f" 等 {len(ps)} 个文件" if len(ps)>2 else "")
+        line=f"检测到运行时注入框架: {fw} — {head}"
+        (inj if strong else inj_weak).append(line)
     fps={}
     if v1_certs:
         fps["v1"]=frozenset(hashlib.sha256(c).hexdigest() for c in v1_certs)
@@ -620,33 +641,96 @@ def _check_signing_consistency(v1_certs,block_certs,target_sdk=None,cert_info=No
     for pid,der in block_certs.items():
         fps[names.get(pid,hex(pid))]=frozenset({hashlib.sha256(der).hexdigest()})
     if not fps:
+        if inj:
+            return {"status":"suspicious","kind":"inject","detail":"; ".join(inj),"lines":inj}
         d0="未检测到任何签名 (未签名 APK)"
         return {"status":"none","detail":d0,"lines":[d0]}
-    strong,weak=_heuristic_evidence(target_sdk,cert_info)
+    strong,weak,flags=_heuristic_evidence(target_sdk,cert_info,
+                                          has_v1=bool(v1_certs))
+    weak=weak+inj_weak
+    if inj:
+        flags["inject"]=True
+    kind=("both" if (flags.get("inject") and flags.get("resign"))
+          else "inject" if flags.get("inject")
+          else "resign" if flags.get("resign") else None)
+    ev=inj+strong+weak
     if len(fps)==1:
-        if strong or len(weak)>=2:
-            ev=strong+weak
-            return {"status":"suspicious","detail":"; ".join(ev),"lines":ev}
+        if ev and (strong or inj or len(weak)>=2):
+            return {"status":"suspicious","kind":kind,"detail":"; ".join(ev),"lines":ev}
         if weak:
             return {"status":"single","detail":f"仅 {list(fps)[0]} 签名; {weak[0]}","lines":[f"仅 {list(fps)[0]} 签名",weak[0]]}
         return {"status":"single","detail":f"仅 {list(fps)[0]} 签名","lines":[f"仅 {list(fps)[0]} 签名"]}
     sets=list(fps.values())
     if all(s==sets[0] for s in sets[1:]):
-        if strong or len(weak)>=2:
-            ev=strong+weak
-            return {"status":"suspicious","detail":"各渠道证书一致, 但: " + "; ".join(ev),"lines":["各渠道证书一致, 但:"]+ev}
+        if ev and (strong or inj or len(weak)>=2):
+            return {"status":"suspicious","kind":kind,"detail":"; ".join(ev),"lines":ev}
         return {"status":"ok","detail":"所有签名渠道证书一致: " + "+".join(fps),"lines":["所有签名渠道证书一致: " + "+".join(fps)]}
     common=sets[0]
     diff=[k for k,s in fps.items() if s!=common]
     d0=f"签名证书不一致: {'+'.join(diff)} 与 {'+'.join(k for k in fps if k not in diff)} 的证书不同 (疑似重签名/破解版)"
-    return {"status":"mismatch","detail":d0,"lines":[d0]}
+    return {"status":"mismatch","kind":"both" if inj else "resign",
+            "detail":"; ".join(inj+[d0]),"lines":inj+[d0]}
 
 _SUSPECT_WORDS=("patch","crack","debug","fake","mod","keygen","sign")
-def _heuristic_evidence(target_sdk,cert_info):
-    """破解版启发式证据。返回 (强证据列表, 弱证据列表)。
-    强: 证书主体可疑词; 弱: 证书新鲜(<180天), 仅 v1 缺 v2+。
+_SUSPECT_SUFFIX=("patch","crack","cracked","keygen","hack","unlock")
+def _subject_suspect(subj):
+    """证书主体里的可疑命名。返回命中的词或 None。
+    先按词边界找 _SUSPECT_WORDS(避免 "Design Studio" 里的 sign 误报);
+    再找 CamelCase 尾巴, 如 "CherryPatch" / "AppCrack" ——这类整词粘连的只能按后缀认。"""
+    low=(subj or "").lower()
+    for w in _SUSPECT_WORDS:
+        if re.search(r"(?<![a-z])"+w+r"(?![a-z])",low):
+            return w
+    for tok in re.findall(r"[a-z0-9]+",low):
+        for w in _SUSPECT_SUFFIX:
+            if len(tok)>len(w)+1 and tok.endswith(w):
+                return w
+    return None
+_PLACEHOLDER_VALS={"x","xx","xxx","x x","test","tests","testonly","a","abc","null","none",
+                   "unknown","n/a","?","-","0","1"}
+def _placeholder_fields(subject):
+    """证书主体里被写成占位符的字段。一键签名工具常用 ST=X, L=X, O=X, OU=X 这种。"""
+    hits=[]
+    for part in (subject or "").split(","):
+        if "=" not in part: continue
+        k,v=part.split("=",1)
+        if v.strip().lower() in _PLACEHOLDER_VALS:
+            hits.append(k.strip())
+    return hits
+
+_HOOK_LIBS={          # 文件名(小写) -> (框架名, 是否强证据)
+    "libgadget.so":("Frida Gadget",True),"libgadget.config.so":("Frida Gadget",True),
+    "libgadget.hook.so":("Frida Gadget",True),"libgadget.script.so":("Frida Gadget",True),
+    "libfrida-gadget.so":("Frida Gadget",True),
+    "libfrida-gadget.config.so":("Frida Gadget",True),
+    "libfrida-gadget.script.so":("Frida Gadget",True),
+    "libxposed.so":("Xposed",True),"libxposed_art.so":("Xposed",True),
+    "libedxposed.so":("Xposed",True),"libxposed_bridge.so":("Xposed",True),
+    "liblspd.so":("LSPosed",True),
+    "libsubstrate.so":("Substrate",True),"libepic.so":("Epic",True),
+    # 内联 hook 库: 加固/风控 SDK 也会带, 只算弱证据
+    "libsandhook.so":("SandHook",False),"libyahfa.so":("YAHFA",False),
+    "libhookzz.so":("HookZz",False),"libdobby.so":("Dobby",False),
+    "libpine.so":("Pine",False),
+}
+def _scan_injection(names):
+    """扫 lib/ 下的运行时注入/内联 hook 框架。返回 [(路径, 框架名, 是否强证据)]。"""
+    hits=[]
+    for n in names or ():
+        base=n.rsplit("/",1)[-1].lower()
+        fw=_HOOK_LIBS.get(base)
+        if not fw and base.endswith(".so"):
+            if base.startswith("libgadget") or base.startswith("libfrida-gadget"):
+                fw=("Frida Gadget",True)
+            elif base.startswith("libfrida"):
+                fw=("Frida",True)
+        if fw: hits.append((n,fw[0],fw[1]))
+    return hits
+def _heuristic_evidence(target_sdk,cert_info,has_v1=False):
+    """破解版启发式证据。返回 (强证据, 弱证据, 标志位)。
+    强: 证书主体占位符 / 主体可疑词; 弱: 证书新鲜(<180天), 仅 v1 缺 v2+。
     单条弱证据不定罪 (F-Droid 等官方构建也可能只有 v1; 新上架应用证书也可能新)。"""
-    strong=[]; weak=[]
+    strong=[]; weak=[]; flags={"resign":False,"inject":False}
     ci=cert_info or {}
     nb=ci.get("not_before","")
     if nb:
@@ -658,18 +742,22 @@ def _heuristic_evidence(target_sdk,cert_info):
                 weak.append(f"签名证书 {days} 天前刚生成 (正式应用证书通常在发布多年前签发)")
         except Exception:
             pass
-    subj=(ci.get("subject","") or "").lower()
-    for w in _SUSPECT_WORDS:
-        # 按词边界匹配: "design studio" 里的 sign 不算可疑词
-        if re.search(r"(?<![a-z])"+w+r"(?![a-z])",subj):
-            strong.append(f"证书主体含可疑词 '{w}' ({ci.get('subject')})")
-            break
+    subj=ci.get("subject","") or ""
+    ph=_placeholder_fields(subj)
+    if ph:
+        strong.append(f"证书主体是占位符 ({subj}), 一键签名/重打包工具的典型特征")
+        flags["resign"]=True
+    elif ci:
+        w=_subject_suspect(subj)
+        if w:
+            strong.append(f"证书主体含可疑词 '{w}' ({subj})")
+            flags["resign"]=True
     if (target_sdk is not None and target_sdk>=24 and cert_info
             and not cert_info.get("_has_v2") and cert_info.get("_scan_ok",True)):
         # 仅在「确实定位到签名块、块内没有 v2/v3」时才作为证据;
         # 压根没找到签名块(自定义签名/异常结构)不能拿来定罪
         weak.append(f"targetSdk {target_sdk} 的正式应用通常带 v2+ 签名, 此 APK 仅 v1 (重新打包工具常见行为)")
-    return strong,weak
+    return strong,weak,flags
 def _sdk_level_name(sdk):
     t={21:"Android 5.0 Lollipop",22:"Android 5.1 Lollipop",23:"Android 6.0 Marshmallow",24:"Android 7.0 Nougat",
     25:"Android 7.1 Nougat",26:"Android 8.0 Oreo",27:"Android 8.1 Oreo",28:"Android 9 Pie",29:"Android 10",

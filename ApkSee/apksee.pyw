@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.4"
+APP_VER   = "2.1.5"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -2558,6 +2558,20 @@ def _retranslate_tree(root):
                     pass
 
 
+def crack_label(sc, long=False):
+    """把签名/注入结论翻成界面文案。kind: resign 重签名 / inject 运行时注入 / both 都有。"""
+    if not sc or sc.get("status") not in ("mismatch", "suspicious"):
+        return ""
+    kind = sc.get("kind")
+    if sc.get("status") == "mismatch":
+        return "签名证书不一致 · 疑似重签名/破解版"
+    if kind == "inject":
+        return "疑似破解版 · 运行时注入 (Frida/Xposed 类)" if long else "疑似破解版 · 运行时注入"
+    if kind == "both":
+        return "疑似破解版 · 重签名 + 运行时注入" if long else "疑似破解版 · 重签名+注入"
+    return "签名证书不一致 · 疑似重签名/破解版" if long else "疑似破解版 · 重签名"
+
+
 class ApkViewer(tk.Tk):
     def __init__(self, path=None, theme=None):
         apply_theme(theme or _initial_theme())
@@ -3756,8 +3770,7 @@ class ApkViewer(tk.Tk):
                           bg=FIELD, fg=TEXT2, anchor="w", font=(FONT, 9), padx=10, pady=8)
             ph.pack(fill="x")
         elif sc.get("status") in ("mismatch", "suspicious"):
-            title = ("签名证书不一致 - 疑似重签名/破解版"
-                     if sc["status"] == "mismatch" else "疑似破解版 (重签名)")
+            title = crack_label(sc, long=True)
             head = tk.Label(self.sig_warn, text="⚠  " + title,
                             bg="#e8590c", fg="#ffffff", anchor="w",
                             font=(FONT, 10, "bold"), padx=10, pady=6, cursor="hand2")
@@ -3845,7 +3858,7 @@ class ApkViewer(tk.Tk):
         for c in self.badge_row.winfo_children():
             c.destroy()
         sc = getattr(i, "signing_consistency", None) or {}
-        warn = {"mismatch": "签名不一致 · 疑似重签名", "suspicious": "疑似破解版 · 重签名"}.get(sc.get("status"))
+        warn = crack_label(sc)
         if warn:
             w = tk.Label(self.badge_row, text="⚠ " + warn, bg="#e8590c", fg="#ffffff", bd=0,
                          highlightthickness=1, highlightbackground="#c2410c", anchor="w",
@@ -3963,8 +3976,7 @@ class ApkViewer(tk.Tk):
         for f in fake:
             rows.append(("伪加固警告", f, True))
         if sc.get("status") in ("mismatch", "suspicious"):
-            tag = ("签名证书不一致 - 疑似重签名/破解版" if sc["status"] == "mismatch"
-                   else "疑似破解版 (重签名)")
+            tag = crack_label(sc)
             det_rows = sc.get("lines") or [sc.get("detail", "")]
             rows.append(("重签名检测", tag + " —\n" + "\n".join("· " + x for x in det_rows), True))
         rows.append(("入口 Application", getattr(i, "app_class", "") or "未声明", True))
@@ -6435,5 +6447,6 @@ if __name__ == "__main__":
         sys.exit(0)
     v = ApkViewer(path)
     v.mainloop()
+
 
 

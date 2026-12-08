@@ -1,6 +1,32 @@
-APK INFO VIEWER 2.1.4
+APK INFO VIEWER 2.1.5
 
 变更:
+2.1.5
+- **破解版检测补上「运行时注入」这一层**: 原来只比对签名渠道、看证书主体有没有
+  patch/crack 之类的词, 对「用 Frida/Xposed 挂钩子改 VIP 状态」的包完全无感。
+  实测样本 `易背单词_5.0.1_解锁版`: 签名用的是 `ST=X, L=X, O=X, OU=X, CN=YB` 的
+  一键签名证书(3 天前生成), 包里多带了 `libgadget.so`(25.6 MB)、`libgadget.hook.so`、
+  `libgadget.config.so`(配置 `{"interaction":{"type":"script","path":"libgadget.hook.so"}}`)
+  和一个 1.3 KB 的 `classes4.dex`(com.yb.boot.Bootstrap, 直接改
+  `flutter.first_time_vip_active` 这类 VIP 标志位), 旧版却显示「各渠道证书一致」。
+  现在:
+  * 扫 `lib/` 下的注入框架: Frida Gadget / Frida / Xposed / LSPosed / Substrate / Epic
+    算**强证据**(命中直接定性); SandHook / YAHFA / Dobby / HookZz / Pine 这类内联
+    hook 库算弱证据(风控/加固 SDK 也会带, 不当成破解)。
+  * 证书主体占位符(`ST=X`、`L=X`、`O=X`、`OU=X` 这种)算强证据, 一键签名工具指纹。
+  * 可疑命名补 CamelCase 兜底: `CherryPatch`、`AppCrack` 这种粘在一块的词也能认出来,
+    同时 `Design Studio` 里的 sign 仍然不误报。
+- **判定结论分类型**: 徽章/签名页/查壳页按证据显示「疑似破解版 · 重签名」「疑似破解版 ·
+  运行时注入」「疑似破解版 · 重签名 + 运行时注入」, 不再一律写「重签名」。
+- **修复「只有 v2/v3 签名的包, 证书栏是空的」**: 这类包(Google Play 分发常见)没有
+  `META-INF/*.RSA`, 证书改为从签名块里回填。易背单词原版现在能显示
+  `CN=易背单词 / 2025-04-28 签发`, 与解锁版的自签证书一眼就能对比。
+- **证据合并**: 同一框架的多个 so 合成一行(如「Frida Gadget — ...等 6 个文件」),
+  不再一次刷 6 行。
+- 回归: 新增 `tests/test_crack_detect.py` —— 解锁版必须判 suspicious/kind=both 且证据含
+  Frida 与占位符; 原版证书回填正确且不判可疑; newpipe / app-release / 单词拼读王
+  三个正常包不误报; 樱桃加速(`CN=CherryPatch`)仍能兜住。
+- 产物文件名同步为 `APK-INFO-VIEWER-2.1.5-Setup.exe` / `APK-INFO-VIEWER-2.1.5-绿色版.zip`。
 2.1.4
 - **修复 2.1.3 的矢量图标颜色整体偏色(绿变粉)**: 颜色解包顺序错了 —— Android 的
   颜色值是高字节在前 `AA RR GG BB`, 代码却把最高字节当成了红色。于是
