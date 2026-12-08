@@ -66,7 +66,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.6"
+APP_VER   = "2.1.7"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -2092,13 +2092,34 @@ def _pref_set(name, value):
     """写一项偏好, 并打一个"设置版本"时间戳。
 
     多窗口/多进程靠这个时间戳发现"别的窗口改了设置", 从而一起换肤。
+    写失败(绿色版放在只读目录、注册表被策略锁住)以前是静默吞掉, 用户看着
+    选项变了其实没存下来; 现在返回 False 并弹一次提示。
     """
+    ok = True
     try:
         _pref_write_raw(name, value)
-    except Exception:
-        pass
+    except Exception as e:
+        ok = False
+        _pref_write_failed("%s: %s" % (type(e).__name__, e))
     try:
         _pref_write_raw("SettingsRev", "%d.%d" % (time.time_ns(), os.getpid()))
+    except Exception:
+        pass
+    return ok
+
+
+_PREF_ERR_SHOWN = [False]
+
+
+def _pref_write_failed(msg):
+    """设置没存上时告诉用户一声(每个进程只弹一次, 免得连点几下弹满屏)。"""
+    if _PREF_ERR_SHOWN[0]:
+        return
+    _PREF_ERR_SHOWN[0] = True
+    try:
+        where = _prefs_path() if _is_portable() else "注册表 HKCU\\Software\\APKSEE"
+        messagebox.showwarning(APP_TITLE, _t("设置没能保存到 %s\n%s\n\n本次改动只在当前窗口生效，"
+                                            "重启后会恢复原样。") % (where, msg))
     except Exception:
         pass
 
@@ -2202,7 +2223,10 @@ def _settings_window_hwnd():
         n = u.GetWindowTextLengthW(wintypes.HWND(hw))
         buf = ctypes.create_unicode_buffer(n + 1)
         u.GetWindowTextW(wintypes.HWND(hw), buf, n + 1)
-        if "设置 - APK INFO" not in buf.value:
+        # 设置窗口标题是 "<本地化的设置> - APK INFO VIEWER x.y.z", 前半段随语言变,
+        # 所以只认后缀: 用 APP_TITLE 判, 不能硬编码中文「设置 - APK INFO」,
+        # 否则切到英文( Settings - APK INFO 2.1.6 )后单实例就失效了。
+        if APP_TITLE not in buf.value:
             _settings_mark_clear()
             return 0
         return hw
@@ -2247,18 +2271,24 @@ except Exception:
 
 # ---------- 工具函数 ----------
 def _sanitize(name):
-    return re.sub(r'[\\/:*?"<>|\r\n\t]', "_", name).strip() or "app"
+    # 文件名的非法字符 + 全部 C0/C1 控制字符(不能只清 \r\n\t, 其余控制字符同样
+    # 会让 os.rename 抛 "文件名无效" 或生成看不见的名字)
+    s = re.sub(r'[\\/:*?"<>|]', "_", name)
+    s = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", s)
+    return s.strip() or "app"
 
 
 def _strip_renamed_suffix(path):
-    """app.apk.1 -> app.apk ; 专注力_M0.apk(3).1 -> 专注力_M0.apk"""
-    m = re.match(r'(?i)^(.*\.apk)(?:\(\d+\))?(?:\.\d+)?$', path)
-    if m:
-        return m.group(1)
-    s = re.sub(r'\.\d+$', '', path)        # 末尾 .N
-    s = re.sub(r'\(\d+\)$', '', s)         # 浏览器重名 (N)
-    if s.lower().endswith(".apk"):
-        return s
+    """base.apk.1 / base.apk.1.1.1 / base.apk(3).1 -> base.apk
+
+    末尾的「.数字」和「(数字)」要一层层剥, 只剥一层会得到 base.apk.1.1.1.apk
+    这种错名字。和分发判定 _apk_like_name() 用同一套剥法, 两边不许分叉。
+    """
+    stem = _strip_apk_tail(path)
+    if stem.lower().endswith(".apk"):
+        return stem
+    if stem != path and stem.lower().endswith("apk"):
+        return stem
     return path + ".apk"
 
 
@@ -3035,10 +3065,27 @@ class ApkViewer(tk.Tk):
         dlg.protocol("WM_DELETE_WINDOW", lambda: self._close_settings(dlg))
         self._settings_dlg = dlg
         self._build_settings_content(dlg)
+        # 内容是用中文字面量搭出来的, 只有"切换语言"那条路径会重译;
+        # 直接以英文/日文启动再打开设置时, 标题是译好的、正文却还是中文(用户截图里就是这个样子)。
+        # 建完先整体重译一遍, 再排版: 译文长短不同, 窗口宽度要按译后的文字算。
+        try:
+            _retranslate_tree(dlg)
+            self._refresh_theme_labels(dlg)
+        except Exception:
+            pass
         self._layout_settings_dialog(dlg)
+        # 窗口真正映射到屏幕之前, Tk 报出来的 HWND 是个占位窗口, 映射后才换成真窗口;
+        # 映射前把 HWND 写进单实例标记, 下次点"设置"就会因为"标题对不上"而当作失效,
+        # 于是又开一个 —— 表现为同一个设置窗口能开好几个。绑定 <Map> 在映射后再写。
+        dlg.bind("<Map>", lambda e, d=dlg: _settings_mark_write(_top_hwnd_of(d)), add="+")
         dlg.deiconify()
         dlg.lift()
         dlg.focus_force()
+        _settings_mark_write(_top_hwnd_of(dlg))
+        try:
+            dlg.update_idletasks()
+        except Exception:
+            pass
         _settings_mark_write(_top_hwnd_of(dlg))
 
     def _settings_vars(self, dlg):
@@ -3085,6 +3132,8 @@ class ApkViewer(tk.Tk):
                     note = getattr(dlg, "_assoc_note", None)
                     if note is not None and not getattr(dlg, "_assoc_busy", False):
                         note.configure(text=_i18n_text(dlg._assoc_note_text))
+                    # 译文比中文长, 换语言后要重新按译后的内容定宽, 否则说明文字会被裁掉
+                    self._layout_settings_dialog(dlg)
             except Exception:
                 pass
         try:
@@ -3472,10 +3521,15 @@ class ApkViewer(tk.Tk):
         self._theme_cards_state(dlg, bool(sv["follow"].get()))
 
     def _layout_settings_dialog(self, dlg):
-        """高度按内容自适应, 再以主窗口为中心定位; transient 保证只在主窗口之上。"""
+        """高度按内容自适应, 再以主窗口为中心定位; transient 保证只在主窗口之上。
+
+        宽度不能写死 520: 英文/德语这类译文比中文长, 说明文字会撑出窗口,
+        左边被裁掉一截(看起来像"文字跑出框外")。所以按内容需要放宽, 只封顶屏幕宽。
+        """
         dlg.update_idletasks()
         h = min(dlg.winfo_reqheight(), dlg.winfo_screenheight() - 80)
-        w = 520
+        w = max(520, dlg.winfo_reqwidth() + 4)
+        w = min(w, dlg.winfo_screenwidth() - 40)
         dlg.geometry("%dx%d" % (w, h))
         dlg.update_idletasks()
         x = self.winfo_rootx() + (self.winfo_width() - w) // 2
@@ -6430,10 +6484,12 @@ if __name__ == "__main__":
 
     # --- 安装 / 正常运行 ---
     # 绿色版(_is_portable)跳过安装流程, 直接进查看器。
+    # 带 --install-to 的静默安装要先于"已安装"判断: 以前这两句写在一个条件里,
+    # 机器上已经装过时 --install-to 被整个忽略、直接弹出查看器, 打补丁脚本会以为装成功了。
+    if _frozen() and not _is_portable() and dst and exe_name != APP_EXE_NAME.lower():
+        ok, msg = install_to(_resolve_dst(dst))
+        sys.exit(0 if ok else 1)
     if _frozen() and not _is_portable() and not _install_dir():
-        if dst:                                       # 脚本或提权子进程的静默安装
-            ok, msg = install_to(_resolve_dst(dst))
-            sys.exit(0 if ok else 1)
         dst = _installer_ui()
         if not dst:
             sys.exit(0)

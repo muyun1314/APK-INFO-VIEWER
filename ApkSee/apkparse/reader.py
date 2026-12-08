@@ -353,8 +353,11 @@ class ApkReader:
                 if not p: continue
                 q=hit(p)
                 if not q: continue
-                if not (p.lower().endswith(".xml") or q.lower().endswith(".xml")): continue
+                # 不靠扩展名判: 资源名可能被混淆成没有 .xml 的乱码, 直接看内容。
+                # 位图在这类包里也常被改成无扩展名, 先按大小排除巨物, 再试解析 AXML,
+                # 解析失败(比如其实是 PNG)自然跳过。
                 try:
+                    if zf.getinfo(q).file_size > (4<<20): continue
                     d=parse_axml(zf.read(q))
                     if getattr(getattr(d,"root",None),"tag","")=="adaptive-icon":
                         info.adaptive_icon=True; break
@@ -511,6 +514,41 @@ def _icon_is_blank(raw):
         cols=im.getcolors(256)
         if cols is None: return False               # 颜色数 >256, 肯定有内容
         return len(cols)<=2
+    except ImportError:
+        # 没装 Pillow 时不能直接说"不是空白", 否则 Moon Reader 这类包照旧只显示底色。
+        # 退一步用标准库解 PNG: 纯色图压出来几乎全是同一个字节。
+        return _png_is_flat(raw)
+    except Exception:
+        return False
+
+
+def _png_is_flat(raw):
+    """只用标准库判断 PNG 是否整张同色: 解 IDAT, 看头几行的字节取值。"""
+    if raw[:8] != b"\x89PNG\r\n\x1a\n":
+        return False
+    try:
+        import struct, zlib
+        pos = 8; idat = b""; ihdr = None
+        while pos + 8 <= len(raw):
+            ln = struct.unpack(">I", raw[pos:pos + 4])[0]
+            typ = raw[pos + 4:pos + 8]
+            body = raw[pos + 8:pos + 8 + ln]
+            if typ == b"IHDR":
+                ihdr = struct.unpack(">IIBBBBB", body[:13])
+            elif typ == b"IDAT":
+                idat += body
+            elif typ == b"IEND":
+                break
+            pos += 12 + ln
+        if not ihdr:
+            return False
+        w, h, bd, ct = ihdr[0], ihdr[1], ihdr[2], ihdr[3]
+        if bd != 8 or ct not in (0, 2, 4, 6):
+            return False
+        ch = {0: 1, 2: 3, 4: 2, 6: 4}[ct]
+        row = w * ch + 1                      # 每行前面多一个 filter 字节
+        data = zlib.decompressobj().decompress(idat, row * 4 + 64)
+        return len(set(data[:row * 3])) <= 3
     except Exception:
         return False
 
@@ -519,26 +557,35 @@ def _is_bitmap(p): return p.lower().endswith((".png",".webp",".jpg",".jpeg",".gi
 class _DexScout:
     """classes*.dex 壳特征字符串按需扫描, 结果缓存避免重复扫描。
     dex 的 string_data_item 位于 data 段(靠近文件尾部), 所以头尾各取 4MB:
-    只读头部会让大 dex (加固包的典型形态) 的特征串全部漏扫。"""
+    只读头部会让大 dex (加固包的典型形态) 的特征串全部漏扫。
+
+    332MB 的包常有十几个 classes*.dex, 每个头尾各留 4MB 会堆到一百多 MB,
+    所以总量封顶 _BUDGET: 超了就把单个窗口按剩余预算均分, 宁可少扫也不撑爆内存。"""
     _MAX=4*1024*1024
+    _BUDGET=24*1024*1024
     def __init__(self,zf,names):
         self.blobs=[]; self.total=0; self.cache={}
+        dex=[]
         for n in names:
             base=n.rsplit("/",1)[-1]
             if re.fullmatch(r"classes\d*\.dex",base):
                 try: size=zf.getinfo(n).file_size
                 except Exception: size=0
                 self.total+=size
-                if size==0: continue
-                try:
-                    with zf.open(n) as fh:
-                        self.blobs.append(fh.read(min(size,self._MAX)))
-                        if size>self._MAX:
-                            try:
-                                fh.seek(size-self._MAX)
-                                self.blobs.append(fh.read(self._MAX))
-                            except Exception: pass
-                except Exception: pass
+                if size: dex.append((n,size))
+        win=self._MAX
+        if dex and len(dex)*2*win>self._BUDGET:
+            win=max(256*1024, self._BUDGET//(len(dex)*2))
+        for n,size in dex:
+            try:
+                with zf.open(n) as fh:
+                    self.blobs.append(fh.read(min(size,win)))
+                    if size>win:
+                        try:
+                            fh.seek(size-win)
+                            self.blobs.append(fh.read(win))
+                        except Exception: pass
+            except Exception: pass
     def hit(self,pat):
         r=self.cache.get(pat)
         if r is None:
@@ -563,18 +610,24 @@ def _fallback_icon(names):
             if t in s: v+=100-i*10; break
         return v
     return max(c,key=sc)
-def _scan_signing_block(data,base=0,total=None):
+def _scan_signing_block(data,base=0,total=None,cd_hint=None):
     """返回 (签名方案 ID 集合, {ID: block bytes}, 是否可信定位到签名块)。
 
     data 可以是文件尾部片段, base 是该片段在文件中的起始偏移(默认整文件)。
     第三个值用于区分「签名块里确实没有 v2/v3」和「根本没找到签名块」:
-    后者不能当作“此 APK 仅 v1”的证据, 否则正常包会被误判为重新打包。"""
+    后者不能当作“此 APK 仅 v1”的证据, 否则正常包会被误判为重新打包。
+
+    cd_hint 是中央目录的绝对偏移, 已知时直接用, 不必在尾部找 EOCD ——
+    ZIP 注释里恰好含 "PK\\x05\\x06" 时 rfind 会认错位置。"""
     import struct
     found=set(); blocks={}; end=total if total is not None else base+len(data)
     if end<24: return found, blocks, False
-    eoc=data.rfind(b"PK\x05\x06")
-    if eoc<0 or eoc+22>len(data): return found, blocks, False
-    cd=struct.unpack_from("<I",data,eoc+16)[0]      # 绝对偏移
+    if cd_hint:
+        cd=int(cd_hint)
+    else:
+        eoc=data.rfind(b"PK\x05\x06")
+        if eoc<0 or eoc+22>len(data): return found, blocks, False
+        cd=struct.unpack_from("<I",data,eoc+16)[0]      # 绝对偏移
     loc=cd-base                                     # 片段内偏移
     if cd<24 or cd>end or loc<24 or loc>len(data): return found, blocks, False
     if data[loc-16:loc]!=SIGNING_MAGIC: return found, blocks, False
@@ -593,9 +646,35 @@ def _scan_signing_block(data,base=0,total=None):
     return found, blocks, ok
 
 def _scan_signing_block_file(path,tail_size=8*1024*1024):
-    """只读文件尾部再定位签名块, 不必为签名把整包读进内存。"""
+    """只读文件尾部再定位签名块, 不必为签名把整包读进内存。
+
+    优先拿 zipfile 算出来的中央目录偏移(容错 zip64 与超大中央目录), 失败才退回
+    "尾部找 EOCD" 的老办法。"""
     try:
         total=os.path.getsize(path)
+    except OSError:
+        return set(), {}, False
+    cd=None
+    try:
+        with zipfile.ZipFile(path) as zf:
+            cd=zf.start_dir or None
+    except Exception:
+        cd=None
+    if cd:
+        for win in (128*1024, 2*1024*1024, tail_size):
+            off=max(0,int(cd)-win)
+            try:
+                with open(path,"rb") as f:
+                    f.seek(off)
+                    buf=f.read(max(0,total-off))
+            except OSError:
+                break
+            r=_scan_signing_block(buf,off,total,cd_hint=cd)
+            if r[2] or r[0]:
+                return r
+            if off==0:
+                break
+    try:
         off=max(0,total-tail_size)
         with open(path,"rb") as f:
             if off: f.seek(off)
@@ -605,13 +684,32 @@ def _scan_signing_block_file(path,tail_size=8*1024*1024):
     return _scan_signing_block(buf,off,total)
 
 def _has_idsig(path):
-    """v4 签名存放在与 APK 同目录的 .idsig 文件里(不在 APK 内部)。"""
-    for cand in (path+".idsig",):
+    """v4 签名存放在与 APK 同目录的 .idsig 文件里(不在 APK 内部)。
+
+    被重命名过的包 (xxx.apk.1 / xxx.apk.1.1.1) 旁边对应的签名文件也是
+    xxx.apk.1.idsig 或 xxx.apk(1).1.idsig, 所以先把后缀剥回 .apk 再试。"""
+    cands=[path+".idsig"]
+    stem=_idsig_stem(path)
+    if stem and stem!=path:
+        cands.append(stem+".idsig")
+    for cand in cands:
         try:
             if os.path.getsize(cand)>0: return True
         except OSError:
             pass
     return False
+
+_COPY_TAIL_RE=re.compile(r"\(\d+\)$")
+_NUM_TAIL_RE=re.compile(r"\.\d+$")
+
+def _idsig_stem(path):
+    """把末尾的 .数字 / (数字) 一层层剥掉, 得到原本的 apk 名。"""
+    s=path
+    while True:
+        m=_COPY_TAIL_RE.search(s) or _NUM_TAIL_RE.search(s)
+        if not m: break
+        s=s[:m.start()]
+    return s
 
 # v2/v3 签名块里的 signer 证书偏移量
 V2_BLOCK=0x7109871a; V3_BLOCK=0xF05368C0; V31_BLOCK=0x1B93AD61
@@ -708,8 +806,10 @@ def _subject_suspect(subj):
             if len(tok)>len(w)+1 and tok.endswith(w):
                 return w
     return None
-_PLACEHOLDER_VALS={"x","xx","xxx","x x","test","tests","testonly","a","abc","null","none",
-                   "unknown","n/a","?","-","0","1"}
+_PLACEHOLDER_VALS={"x","xx","xxx","x x","test","tests","testonly","abc","null","none",
+                   "unknown","n/a","?","-"}
+_PLACEHOLDER_NUMS={"0","1"}      # 只有 CN/OU/ST 之类的字段才把 "1" 当占位符
+_RDN_KEYS_NUMOK={"CN","OU","ST","L"}
 _RDN_SPLIT=re.compile(r",\s*|\s+(?=[A-Za-z]{1,3}=)")
 def _placeholder_fields(subject):
     """证书主体里被写成占位符的字段。一键签名工具常用 ST=X, L=X, O=X, OU=X 这种。
@@ -717,13 +817,16 @@ def _placeholder_fields(subject):
     注意 RDN 之间的分隔符不一定是逗号: 有的证书解析出来是
     "CN=rockz5555 OU=Droid Freedom Unit O=... L=Unknown S=Unknown C=LK"(空格分隔),
     只按逗号切会把整串当成一个值, 一个占位符都发现不了。
+
+    "0"/"1" 这类纯数字只在 CN/OU/ST/L 上算占位符, 免得 O=1(公司编号) 被误判。
     """
     hits=[]
     for part in _RDN_SPLIT.split(subject or ""):
         if "=" not in part: continue
         k,v=part.split("=",1)
-        if v.strip().lower() in _PLACEHOLDER_VALS:
-            hits.append(k.strip())
+        key=k.strip(); val=v.strip().lower()
+        if val in _PLACEHOLDER_VALS or (val in _PLACEHOLDER_NUMS and key.upper() in _RDN_KEYS_NUMOK):
+            hits.append(key)
     return hits
 
 _HOOK_LIBS={          # 文件名(小写) -> (框架名, 是否强证据)
@@ -764,8 +867,10 @@ def _heuristic_evidence(target_sdk,cert_info,has_v1=False):
     if nb:
         try:
             import datetime
+            # 证书里的 not_before 是 GMT(UTCTime 末尾的 Z), 拿本地 now() 去减会在
+            # 东八区凭空多算 8 小时、跨日就多一天, 所以两边都按 UTC 算。
             t=datetime.datetime.strptime(nb,"%Y-%m-%d %H:%M:%S")
-            days=(datetime.datetime.now()-t).days
+            days=(datetime.datetime.utcnow()-t).days
             if 0<=days<180:
                 weak.append(f"签名证书 {days} 天前刚生成 (正式应用证书通常在发布多年前签发)")
         except Exception:

@@ -333,6 +333,51 @@ def flatten_path(d, n_curve=16):
 
 # ---------------- 各种 drawable ----------------
 
+# 仿射矩阵 (a,b,c,d,e,f): (x,y) -> (a*x + c*y + e, b*x + d*y + f)
+_IDENT = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+
+def _dstr(attr):
+    """pathData 可能是字符串, 也可能是 @string/ 引用解析出来的值。"""
+    if attr is None:
+        return None
+    v = attr.raw_value if attr.raw_value is not None else attr.resolved
+    return str(v) if v is not None else None
+
+
+def _mul(m, n):
+    """先做 n 再套 m, 返回合成矩阵。"""
+    a1, b1, c1, d1, e1, f1 = m
+    a2, b2, c2, d2, e2, f2 = n
+    return (a1 * a2 + c1 * b2, b1 * a2 + d1 * b2,
+            a1 * c2 + c1 * d2, b1 * c2 + d1 * d2,
+            a1 * e2 + c1 * f2 + e1, b1 * e2 + d1 * f2 + f1)
+
+
+def _group_matrix(el):
+    """<group> 的局部变换, 顺序照 Android VectorDrawable.Group 来:
+
+    translate(-pivot) -> scale -> rotate -> translate(translate + pivot)
+    少了这一步, 带 rotation/scale 的矢量图标会画歪甚至整块空白。
+    """
+    px = _num(_attr(el, "pivotX")) or 0.0
+    py = _num(_attr(el, "pivotY")) or 0.0
+    tx = _num(_attr(el, "translateX")) or 0.0
+    ty = _num(_attr(el, "translateY")) or 0.0
+    sx = _num(_attr(el, "scaleX"))
+    sy = _num(_attr(el, "scaleY"))
+    sx = 1.0 if sx is None else sx
+    sy = 1.0 if sy is None else sy
+    rot = _num(_attr(el, "rotation")) or 0.0
+    th = math.radians(rot)
+    cs, sn = math.cos(th), math.sin(th)
+    # 链式顺序: 先平移到 -pivot, 再缩放、再旋转, 最后平移回去(Android 的写法)
+    m = (1.0, 0.0, 0.0, 1.0, -px, -py)
+    m = _mul((sx, 0.0, 0.0, sy, 0.0, 0.0), m)
+    m = _mul((cs, sn, -sn, cs, 0.0, 0.0), m)
+    return _mul((1.0, 0.0, 0.0, 1.0, tx + px, ty + py), m)
+
+
 def _vector_image(ctx, root, size, depth):
     from PIL import Image, ImageDraw
 
@@ -348,42 +393,88 @@ def _vector_image(ctx, root, size, depth):
     scale = canvas / max(vw, vh)
     ox = (canvas - vw * scale) / 2.0
     oy = (canvas - vh * scale) / 2.0
-    img = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
-    dr = ImageDraw.Draw(img)
 
     def rgba(c, alpha):
         if not c:
             return None
         return (c[0], c[1], c[2], max(0, min(255, int(c[3] * alpha))))
 
-    for el in root.children:
-        if el.tag != "path":
-            continue
-        data = (_attr(el, "pathData") or None)
-        dstr = (data.raw_value if data and data.raw_value is not None
-                else (data.resolved if data else None))
-        if not dstr:
-            continue
-        fill = ctx.color(_attr(el, "fillColor"))
-        stroke = ctx.color(_attr(el, "strokeColor"))
-        sw = _num(_attr(el, "strokeWidth")) or 0.0
-        fa = _num(_attr(el, "fillAlpha"))
-        sa = _num(_attr(el, "strokeAlpha"))
-        fa = 1.0 if fa is None else fa
-        sa = 1.0 if sa is None else sa
-        try:
-            subs = flatten_path(dstr)
-        except Exception:
-            continue
-        for pts, is_closed in subs:
-            tp = [(ox + x * scale, oy + y * scale) for x, y in pts]
-            fc = rgba(fill, fa)
-            if fc and len(tp) >= 3:
-                dr.polygon(tp, fill=fc)
-            sc = rgba(stroke, sa)
-            if sc and sw > 0 and len(tp) >= 2:
-                line = tp + [tp[0]] if is_closed else tp
-                dr.line(line, fill=sc, width=max(1, int(round(sw * scale))), joint="curve")
+    def to_screen(mat, pts):
+        """viewport 坐标 -> 画布像素: 先走 group 变换, 再乘上整体缩放和平移。"""
+        a, b, c, d, e, f = mat
+        out = []
+        for x, y in pts:
+            gx = a * x + c * y + e
+            gy = b * x + d * y + f
+            out.append((ox + gx * scale, oy + gy * scale))
+        return out
+
+    def dof(mat):
+        """变换后 1 个单位在屏幕上的平均长度, 用来换算 strokeWidth。"""
+        a, b, c, d = mat[0], mat[1], mat[2], mat[3]
+        return scale * math.sqrt(abs(a * d - b * c)) or scale
+
+    def paint(children, mat):
+        layer = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
+        dr = ImageDraw.Draw(layer)
+        clips = []
+        for el in children:
+            if el.tag == "group":
+                sub = paint(el.children, _mul(mat, _group_matrix(el)))
+                if sub is not None:
+                    layer = Image.alpha_composite(layer, sub)
+                    dr = ImageDraw.Draw(layer)      # alpha_composite 换对象了
+                continue
+            if el.tag == "clip-path":
+                data = _attr(el, "pathData")
+                dstr = _dstr(data)
+                if not dstr:
+                    continue
+                try:
+                    for pts, _cl in flatten_path(dstr):
+                        poly = to_screen(mat, pts)
+                        if len(poly) >= 3:
+                            clips.append(poly)
+                except Exception:
+                    pass
+                continue
+            if el.tag != "path":
+                continue
+            dstr = _dstr(_attr(el, "pathData"))
+            if not dstr:
+                continue
+            fill = ctx.color(_attr(el, "fillColor"))
+            stroke = ctx.color(_attr(el, "strokeColor"))
+            sw = _num(_attr(el, "strokeWidth")) or 0.0
+            fa = _num(_attr(el, "fillAlpha"))
+            sa = _num(_attr(el, "strokeAlpha"))
+            fa = 1.0 if fa is None else fa
+            sa = 1.0 if sa is None else sa
+            try:
+                subs = flatten_path(dstr)
+            except Exception:
+                continue
+            for pts, is_closed in subs:
+                tp = to_screen(mat, pts)
+                fc = rgba(fill, fa)
+                if fc and len(tp) >= 3:
+                    dr.polygon(tp, fill=fc)
+                sc = rgba(stroke, sa)
+                if sc and sw > 0 and len(tp) >= 2:
+                    line = tp + [tp[0]] if is_closed else tp
+                    dr.line(line, fill=sc,
+                            width=max(1, int(round(sw * dof(mat)))), joint="curve")
+
+        if clips:                                  # <clip-path> 只留多边形内的内容
+            mask = Image.new("L", (canvas, canvas), 0)
+            md = ImageDraw.Draw(mask)
+            for poly in clips:
+                md.polygon(poly, fill=255)
+            layer.putalpha(Image.composite(layer.getchannel("A"),
+                                           Image.new("L", (canvas, canvas), 0), mask))
+        return layer
+
+    img = paint(root.children, (1.0, 0.0, 0.0, 1.0, 0.0, 0.0))
     if img.getbbox() is None:
         return None
     return img.resize((size, size), Image.LANCZOS)

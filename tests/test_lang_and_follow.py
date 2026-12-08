@@ -147,6 +147,48 @@ def main():
     app._apply_lang("zh")
     app.update()
 
+    print("\n== 3b. 非中文状态下新建设置窗口, 正文也要是译文 ==")
+    # 之前正文是拿中文字面量搭的, 只有"切换语言"那次会重译;
+    # 直接以英文启动再点设置, 就出现"标题是 Settings、里面全是中文"。
+    app._apply_lang("en")
+    app.update()
+    app._close_settings(app._settings_dlg)
+    app.update()
+    app._open_settings()
+    app.update()
+    dlg_en = app._settings_dlg
+    body = []
+    stack = [dlg_en]
+    while stack:
+        w = stack.pop()
+        for c in w.winfo_children():
+            stack.append(c)
+            try:
+                body.append(c.cget("text"))
+            except Exception:
+                pass
+    cjk = [t for t in body if t and any("\u4e00" <= ch <= "\u9fff" for ch in t)]
+    check(not cjk, "新开的设置窗口没有残留中文", str(cjk[:3]))
+    check(dlg_en.title().startswith("Settings - "), "标题也是英文", dlg_en.title())
+    # 单实例标记靠窗口标题校验, 窗口没真正映射到屏幕时标题还是空的(测试里主窗口是 withdraw 的),
+    # 所以先把窗口显示出来再点第二次
+    app.deiconify()
+    app.update()
+    before = str(dlg_en)
+    app._open_settings()                 # 英文标题下再点一次, 不应再开一个
+    app.update()
+    check(str(app._settings_dlg) == before, "英文标题下设置窗口仍然是单实例",
+          str(app._settings_dlg))
+    app.withdraw()
+    app.update()
+    app._close_settings(dlg_en)
+    app.update()
+    app._apply_lang("zh")
+    app.update()
+    app._open_settings()
+    app.update()
+    dlg = app._settings_dlg
+
     print("\n== 4. 语言偏好持久化 ==")
     app._apply_lang("ko")
     check(mod._pref_get("Lang") == "ko", "语言偏好已写入注册表")

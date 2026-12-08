@@ -32,7 +32,10 @@ PAYLOAD_DIST = os.path.join(ROOT, "_payload")
 PAYLOAD_TREE = os.path.join(PAYLOAD_DIST, "APK-INFO-VIEWER")
 FINAL_DIST = os.path.join(ROOT, "dist")
 PORTABLE_TREE = os.path.join(FINAL_DIST, "APK-INFO-VIEWER-绿色版")
-OLD_ROOT = r"F:\WorkSpace\apksee-old-builds"
+# 旧产物留档目录: 默认放项目同级, 可用环境变量 APKSEE_OLD_BUILDS 覆盖。
+# 原来写死 F:\WorkSpace\apksee-old-builds, 换盘符/换机器时 os.makedirs 会直接失败。
+OLD_ROOT = os.environ.get("APKSEE_OLD_BUILDS") or os.path.join(
+    os.path.dirname(ROOT), os.path.basename(ROOT) + "-old-builds")
 
 
 def move_aside(path):
@@ -40,12 +43,27 @@ def move_aside(path):
 
     1000+ 个文件的批量删除会被沙箱的 bulk guard 拦住并超时; 而 os.rename
     只是改目录项, 不受影响。旧产物留在 apksee-old-builds/, 用户可在资源管理器里删。
+
+    留档目录和源目录可能不在同一个盘, 那时 os.rename 会抛 EXDEV, 退回 shutil.move。
     """
     if not os.path.isdir(path):
         return
-    os.makedirs(OLD_ROOT, exist_ok=True)
+    try:
+        os.makedirs(OLD_ROOT, exist_ok=True)
+    except OSError:
+        print("  旧产物目录不可用, 就地删除: %s" % path)
+        shutil.rmtree(path, ignore_errors=True)
+        return
     dest = os.path.join(OLD_ROOT, os.path.basename(path) + "_" + time.strftime("%Y%m%d-%H%M%S"))
-    os.rename(path, dest)
+    try:
+        os.rename(path, dest)
+    except OSError:
+        try:
+            shutil.move(path, dest)
+        except OSError as e:
+            print("  旧产物留档失败(%s), 就地删除" % e)
+            shutil.rmtree(path, ignore_errors=True)
+            return
     print("  旧产物已移至 %s" % dest)
 
 COMMON = [
