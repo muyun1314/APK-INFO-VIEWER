@@ -10,6 +10,11 @@
 运行: python tests/test_crack_detect.py
 """
 import sys, os
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # GBK 控制台下打印阿拉伯语样例会炸
+except Exception:
+    pass
+
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ApkSee"))
 

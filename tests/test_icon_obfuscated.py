@@ -14,6 +14,11 @@ import importlib.machinery
 import importlib.util
 import os
 import sys
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")   # GBK 控制台下打印阿拉伯语样例会炸
+except Exception:
+    pass
+
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
