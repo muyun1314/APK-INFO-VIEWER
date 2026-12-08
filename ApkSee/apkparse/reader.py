@@ -258,7 +258,7 @@ class ApkReader:
                     try: info.icon_bytes=zf.read(fb); info.icon_path=fb; info.icon_kind=_kind_of(fb,info.icon_bytes)
                     except Exception: pass
                 # 快速预览也兜矢量: 只在这种包(位图缺失/过小)才补解析 resources.arsc, 常包不付代价
-                if _too_small_icon(info.icon_bytes) and (icon_id or round_id) and _render_vector_icon is not None:
+                if _icon_is_blank(info.icon_bytes) and (icon_id or round_id) and _render_vector_icon is not None:
                     try: have=bool(arsc.entries(icon_id or round_id))
                     except Exception: have=False
                     if not have:
@@ -388,8 +388,10 @@ class ApkReader:
         ApkReader._maybe_vector_icon(info,zf,arsc,icon_id,round_id,names,zmap)
     @staticmethod
     def _maybe_vector_icon(info,zf,arsc,icon_id,round_id,names,zmap=None):
-        """图标字节缺失或小到没法看时, 用 <vector>/<adaptive-icon>/<layer-list> 渲染一张 216px PNG。"""
-        if not _too_small_icon(info.icon_bytes) or _render_vector_icon is None:
+        """图标字节缺失 / 小到没法看 / 只是一张纯色图时, 用 <vector>/<adaptive-icon>/<layer-list>
+        渲染一张 216px PNG。Moon Reader Pro 这类包的图标是"自适应图标 + 纯色背景 PNG",
+        按位图取只会拿到那块底色, 必须合成 foreground 才看得出是图标。"""
+        if not _icon_is_blank(info.icon_bytes) or _render_vector_icon is None:
             return
         for rid in (icon_id,round_id):
             if not rid: continue
@@ -491,6 +493,26 @@ def _too_small_icon(raw):
     except Exception:
         pass
     return len(raw)<1024
+
+
+def _icon_is_blank(raw):
+    """图标等于"没有": 缺失 / 尺寸极小 / 或干脆是一张纯色图。
+
+    自适应图标的 background 层常被存成 512×512 的纯色 PNG(几百字节), 它本身完全
+    合法, 但把它当图标显示就只剩一块底色(Moon Reader Pro 就是这种情况)。
+    这类图体积很小, 只有几十~几千字节, 解码一次很便宜。
+    """
+    if _too_small_icon(raw): return True
+    if len(raw) > 4096: return False                # 有内容的图不会这么小
+    try:
+        from PIL import Image
+        im=Image.open(io.BytesIO(raw)).convert("RGBA")
+        im.thumbnail((16,16))
+        cols=im.getcolors(256)
+        if cols is None: return False               # 颜色数 >256, 肯定有内容
+        return len(cols)<=2
+    except Exception:
+        return False
 
 
 def _is_bitmap(p): return p.lower().endswith((".png",".webp",".jpg",".jpeg",".gif",".bmp"))
@@ -688,10 +710,16 @@ def _subject_suspect(subj):
     return None
 _PLACEHOLDER_VALS={"x","xx","xxx","x x","test","tests","testonly","a","abc","null","none",
                    "unknown","n/a","?","-","0","1"}
+_RDN_SPLIT=re.compile(r",\s*|\s+(?=[A-Za-z]{1,3}=)")
 def _placeholder_fields(subject):
-    """证书主体里被写成占位符的字段。一键签名工具常用 ST=X, L=X, O=X, OU=X 这种。"""
+    """证书主体里被写成占位符的字段。一键签名工具常用 ST=X, L=X, O=X, OU=X 这种。
+
+    注意 RDN 之间的分隔符不一定是逗号: 有的证书解析出来是
+    "CN=rockz5555 OU=Droid Freedom Unit O=... L=Unknown S=Unknown C=LK"(空格分隔),
+    只按逗号切会把整串当成一个值, 一个占位符都发现不了。
+    """
     hits=[]
-    for part in (subject or "").split(","):
+    for part in _RDN_SPLIT.split(subject or ""):
         if "=" not in part: continue
         k,v=part.split("=",1)
         if v.strip().lower() in _PLACEHOLDER_VALS:

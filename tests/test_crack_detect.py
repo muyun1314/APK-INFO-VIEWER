@@ -20,6 +20,7 @@ CRACK = os.path.join(YINGYU, "易背单词_5.0.1_解锁版.apk")
 ORIG = os.path.join(YINGYU, "易背单词_5.0.1.apk")
 DESKTOP = os.path.join(os.environ.get("USERPROFILE", r"C:\Users\D"), "Desktop")
 CHERRY = os.path.join(DESKTOP, "樱桃加速G_v2.2.6.apk")
+MOON = os.path.join(DESKTOP, "Moon_Reader_Pro-v10.9_build_1009002-Balatan.apk")
 NEWPIPE = r"F:\WorkSpace\apksee\samples\newpipe.apk"
 APPREL = r"F:\WorkSpace\apksee\samples\app-release.apk"
 PINDU = os.path.join(YINGYU, "单词拼读王_3.0.1.apk")
@@ -42,6 +43,10 @@ def t_units():
     check(R._placeholder_fields("C=DE, CN=Christian Schabesberger") == [], "正常主体没有占位符")
     check(R._placeholder_fields("C=CN, O=yourcomname, OU=IT, CN=yourcomname") == [],
           "Unity 模板 yourcomname 不算占位符")
+    # 有的证书主体是空格分隔的, 只按逗号切会整串当一个值, 占位符全漏
+    ph2 = R._placeholder_fields("CN=rockz5555 OU=Droid Freedom Unit O=Droid Freedom Inc "
+                                "L=Unknown S=Unknown C=LK")
+    check(ph2 == ["L", "S"], "空格分隔的 RDN 也能切出来", str(ph2))
 
     check(R._subject_suspect("C=CN, ST=NA, L=NA, O=Dev, OU=Dev, CN=CherryPatch") == "patch",
           "CamelCase 粘连的 CherryPatch 能认出来")
@@ -109,6 +114,16 @@ def t_normal():
         check(sc.get("kind") == "resign", "且归为重签名类", str(sc.get("kind")))
     else:
         print("  [skip] 没有 樱桃加速 样本")
+
+    if os.path.exists(MOON):
+        i = R.ApkReader(MOON).read()
+        sc = i.signing_consistency or {}
+        check(sc.get("status") == "suspicious", "Moon Reader(Balatan 改版) 被兜住", sc.get("status"))
+        check(sc.get("kind") == "resign", "且归为重签名类", str(sc.get("kind")))
+        check(any("占位符" in l for l in sc.get("lines", [])),
+              "证据里说明是证书占位符", str(sc.get("lines"))[:60])
+    else:
+        print("  [skip] 没有 Moon Reader 样本")
 
 
 def main():

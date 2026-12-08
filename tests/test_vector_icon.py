@@ -104,6 +104,33 @@ def dominant(raw):
     return max(cols.items(), key=lambda kv: kv[1])
 
 
+MOON = os.path.join(os.environ.get("USERPROFILE", r"C:\Users\D"), "Desktop",
+                    "Moon_Reader_Pro-v10.9_build_1009002-Balatan.apk")
+
+
+def t_blank_icon():
+    print("== 2b. 纯色图标识别 (自适应图标只取到背景层的情况) ==")
+    from PIL import Image
+    import io as _io
+    flat = _io.BytesIO(); Image.new("RGBA", (512, 512), (66, 133, 244, 255)).save(flat, "PNG")
+    check(R._icon_is_blank(flat.getvalue()), "512x512 纯色 PNG 判为空白",
+          "%d B" % len(flat.getvalue()))
+    bad = _io.BytesIO(); Image.new("RGBA", (8, 8), (0, 0, 0, 0)).save(bad, "PNG")
+    check(R._icon_is_blank(bad.getvalue()), "8x8 透明小图判为空白")
+    check(not R._icon_is_blank(b"\x89PNG\r\n\x1a\n" + b"0" * 5000), "体积大的图不判空白")
+
+    if not os.path.exists(MOON):
+        print("  [skip] 桌面没有 Moon Reader 样本")
+        return
+    i = R.ApkReader(MOON).read()
+    raw = i.icon_bytes or b""
+    check(dims(raw) == (216, 216), "Moon Reader 图标被合成出来了", str(dims(raw)))
+    check(str(i.icon_path).endswith(".xml"), "来源是自适应图标 xml", str(i.icon_path))
+    bg = dominant(raw)
+    check(bg[1] < 970, "不是一整块纯色(有前景内容)", "主色占 %d/1024" % bg[1])
+    check(len(raw) > 4096, "合成结果不再是那张 131 字节的纯色图", "%d B" % len(raw))
+
+
 def t_vector_apk():
     print("== 2. 纯矢量包渲染 (sonovel-v4.apk) ==")
     if not os.path.exists(SONOVEL):
@@ -148,6 +175,7 @@ def main():
     t_path_data()
     t_colors()
     t_vector_apk()
+    t_blank_icon()
     t_no_regression()
     print()
     if fails:
