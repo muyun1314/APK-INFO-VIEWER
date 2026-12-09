@@ -705,6 +705,25 @@ def _image_of(ctx, root, size, depth):
     return None
 
 
+_ADAPTIVE_ZOOM = 2.0 / 3.0        # 108dp 画布里只有中央 72dp 安全区会被启动器放大显示
+_ADAPTIVE_RADIUS = 0.20           # 圆角半径占图标宽度的比例
+
+
+def _crop_adaptive_icon(img):
+    """裁掉自适应图标 108dp 画布四周的 18dp 出血区并放大回原尺寸。
+
+    逐图层的 drawable 都是 108×108dp, 内容只画在中央 72dp 安全区内, 外层 18dp
+    留给启动器的视差/动画。Android 启动器显示时会把这个安全区放大到整块图标,
+    直接按 108dp 输出就会"整圈偏小、四周留白" —— 实机上看到的图案才是正常比例。
+    """
+    from PIL import Image
+
+    w, h = img.size
+    cw, ch = int(round(w * _ADAPTIVE_ZOOM)), int(round(h * _ADAPTIVE_ZOOM))
+    x0, y0 = (w - cw) // 2, (h - ch) // 2
+    return img.crop((x0, y0, x0 + cw, y0 + ch)).resize((w, h), Image.LANCZOS)
+
+
 def _mask_adaptive_icon(img):
     """Apply a common launcher rounded-square mask to adaptive icon output.
 
@@ -719,7 +738,8 @@ def _mask_adaptive_icon(img):
     ss = 4
     mask = Image.new("L", (w * ss, h * ss), 0)
     ImageDraw.Draw(mask).rounded_rectangle(
-        (0, 0, w * ss - 1, h * ss - 1), radius=int(min(w, h) * ss * 0.18), fill=255)
+        (0, 0, w * ss - 1, h * ss - 1),
+        radius=int(min(w, h) * ss * _ADAPTIVE_RADIUS), fill=255)
     mask = mask.resize((w, h), Image.LANCZOS)
     img = img.convert("RGBA")
     img.putalpha(ImageChops.multiply(img.getchannel("A"), mask))
@@ -761,6 +781,7 @@ def render_icon(zf, arsc, resolve, rid, size=216):
         except Exception:
             root = None
         if getattr(root, "tag", "") == "adaptive-icon":
+            img = _crop_adaptive_icon(img)
             img = _mask_adaptive_icon(img)
         if img.getbbox() is None:
             return None
