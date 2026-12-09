@@ -123,10 +123,16 @@ class _Ctx:
                 return c
         rid = a.resource_ref
         if rid and rid != 0xFFFFFFFF and depth < 4:
-            for e in self.entries(rid):
+            # Drawable lookup filters out non-string values; color resources
+            # are typed integers and therefore have value=None.
+            try:
+                entries = self.arsc.entries(rid)
+            except Exception:
+                entries = []
+            for e in entries:
                 if e.data_type in COLOR_TYPES:
                     return _color_of(e.data_type, e.data)
-                if str(e.value).lower().endswith(".xml"):
+                if e.value and str(e.value).lower().endswith(".xml"):
                     blob, _q = self.read(e.value)
                     if not blob:
                         continue
@@ -134,6 +140,22 @@ class _Ctx:
                         doc = parse_axml(blob)
                     except Exception:
                         continue
+                    if getattr(doc.root, "tag", "") == "gradient":
+                        stops = []
+                        for name in ("startColor", "centerColor", "endColor"):
+                            c = self.color(_attr(doc.root, name), depth + 1)
+                            if c is not None:
+                                stops.append(c)
+                        if stops:
+                            # Vector path fills currently use a single RGBA
+                            # value. Use the gradient's midpoint color so
+                            # referenced gradient backgrounds remain visible
+                            # instead of becoming transparent.
+                            mid = len(stops) // 2
+                            if len(stops) % 2:
+                                return stops[mid]
+                            return tuple((stops[mid - 1][i] + stops[mid][i]) // 2
+                                         for i in range(4))
                     st = [doc.root]
                     while st:
                         el = st.pop(0)
@@ -394,6 +416,74 @@ def _vector_image(ctx, root, size, depth):
     ox = (canvas - vw * scale) / 2.0
     oy = (canvas - vh * scale) / 2.0
 
+    def gradient_for(attr, mat):
+        rid = getattr(attr, "resource_ref", None) if attr is not None else None
+        if not rid:
+            return None
+        for entry in ctx.entries(rid):
+            if not entry.value or not str(entry.value).lower().endswith(".xml"):
+                continue
+            blob, _q = ctx.read(entry.value)
+            if not blob:
+                continue
+            try:
+                grad = parse_axml(blob).root
+            except Exception:
+                continue
+            if getattr(grad, "tag", "") != "gradient":
+                continue
+            stops = []
+            for name in ("startColor", "centerColor", "endColor"):
+                c = ctx.color(_attr(grad, name))
+                if c is not None:
+                    stops.append(c)
+            if len(stops) < 2:
+                continue
+            start_x = _num(_attr(grad, "startX"))
+            start_y = _num(_attr(grad, "startY"))
+            end_x = _num(_attr(grad, "endX"))
+            end_y = _num(_attr(grad, "endY"))
+            if None in (start_x, start_y, end_x, end_y):
+                angle = math.radians(_num(_attr(grad, "angle")) or 0.0)
+                dx, dy = math.cos(angle), math.sin(angle)
+                half = (abs(dx) * vw + abs(dy) * vh) / 2.0
+                start_x, start_y = vw / 2.0 - dx * half, vh / 2.0 - dy * half
+                end_x, end_y = vw / 2.0 + dx * half, vh / 2.0 + dy * half
+            a, b, c, d, e, f = mat
+            p0 = (ox + (a * start_x + c * start_y + e) * scale,
+                  oy + (b * start_x + d * start_y + f) * scale)
+            p1 = (ox + (a * end_x + c * end_y + e) * scale,
+                  oy + (b * end_x + d * end_y + f) * scale)
+            return stops, p0, p1
+        return None
+
+    def draw_gradient(target, points, spec):
+        from PIL import Image, ImageDraw, ImageChops
+        stops, p0, p1 = spec
+        dx, dy = p1[0] - p0[0], p1[1] - p0[1]
+        denom = dx * dx + dy * dy
+        if denom <= 0:
+            return
+        mask = Image.new("L", (canvas, canvas), 0)
+        ImageDraw.Draw(mask).polygon(points, fill=255)
+        bounds = mask.getbbox()
+        if not bounds:
+            return
+        x0, y0, x1, y1 = bounds
+        grad = Image.new("RGBA", (x1 - x0, y1 - y0))
+        px = grad.load()
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                t = max(0.0, min(1.0, ((x - p0[0]) * dx + (y - p0[1]) * dy) / denom))
+                pos = t * (len(stops) - 1)
+                idx = min(len(stops) - 2, int(pos))
+                frac = pos - idx
+                ca, cb = stops[idx], stops[idx + 1]
+                px[x - x0, y - y0] = tuple(int(ca[k] + (cb[k] - ca[k]) * frac) for k in range(4))
+        local_mask = mask.crop(bounds)
+        grad.putalpha(ImageChops.multiply(grad.getchannel("A"), local_mask))
+        target.alpha_composite(grad, (x0, y0))
+
     def rgba(c, alpha):
         if not c:
             return None
@@ -444,6 +534,7 @@ def _vector_image(ctx, root, size, depth):
             if not dstr:
                 continue
             fill = ctx.color(_attr(el, "fillColor"))
+            gradient = gradient_for(_attr(el, "fillColor"), mat)
             stroke = ctx.color(_attr(el, "strokeColor"))
             sw = _num(_attr(el, "strokeWidth")) or 0.0
             fa = _num(_attr(el, "fillAlpha"))
@@ -457,7 +548,10 @@ def _vector_image(ctx, root, size, depth):
             for pts, is_closed in subs:
                 tp = to_screen(mat, pts)
                 fc = rgba(fill, fa)
-                if fc and len(tp) >= 3:
+                if gradient and len(tp) >= 3:
+                    draw_gradient(layer, tp, gradient)
+                    dr = ImageDraw.Draw(layer)
+                elif fc and len(tp) >= 3:
                     dr.polygon(tp, fill=fc)
                 sc = rgba(stroke, sa)
                 if sc and sw > 0 and len(tp) >= 2:
@@ -516,7 +610,7 @@ def _layer_image(ctx, path, size, depth):
             return Image.open(io.BytesIO(blob)).convert("RGBA").resize((size, size), Image.LANCZOS)
         except Exception:
             return None
-    head = blob[:8]
+    head = blob[:12]
     if head[:8] == b"\x89PNG\r\n\x1a\n" or (head[:4] == b"RIFF" and head[8:12] == b"WEBP") or head[:3] == b"\xff\xd8\xff":
         from PIL import Image
         try:
@@ -565,6 +659,11 @@ def _image_of(ctx, root, size, depth):
             src = _attr(el, "drawable")
             if not src or not src.resource_ref:
                 continue
+            if name == "background":
+                color = ctx.color(src)
+                if color is not None:
+                    layers.append(Image.new("RGBA", (size, size), color))
+                    continue
             p = ctx.drawable_path(src.resource_ref)
             if not p:
                 continue
@@ -606,6 +705,27 @@ def _image_of(ctx, root, size, depth):
     return None
 
 
+def _mask_adaptive_icon(img):
+    """Apply a common launcher rounded-square mask to adaptive icon output.
+
+    Android applies the launcher/device mask after composing its background
+    and foreground. The viewer also rounds previews, but exported PNGs need
+    transparent corners too. A supersampled rounded-square mask is a stable
+    cross-device approximation; launchers remain free to apply their own mask.
+    """
+    from PIL import Image, ImageDraw, ImageChops
+
+    w, h = img.size
+    ss = 4
+    mask = Image.new("L", (w * ss, h * ss), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        (0, 0, w * ss - 1, h * ss - 1), radius=int(min(w, h) * ss * 0.18), fill=255)
+    mask = mask.resize((w, h), Image.LANCZOS)
+    img = img.convert("RGBA")
+    img.putalpha(ImageChops.multiply(img.getchannel("A"), mask))
+    return img
+
+
 def icon_source(arsc, rid):
     """资源 id 对应的 drawable 路径(xml / 图片名), 给"图标文件"那一栏显示用。"""
     try:
@@ -636,6 +756,12 @@ def render_icon(zf, arsc, resolve, rid, size=216):
         img = _layer_image(ctx, path, size, 0)
         if img is None:
             return None
+        try:
+            root = parse_axml(ctx.read(path)[0]).root
+        except Exception:
+            root = None
+        if getattr(root, "tag", "") == "adaptive-icon":
+            img = _mask_adaptive_icon(img)
         if img.getbbox() is None:
             return None
         img = img.convert("RGBA")

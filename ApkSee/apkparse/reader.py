@@ -250,23 +250,21 @@ class ApkReader:
                 if n.startswith("lib/") and len(n.split("/"))>=3: archs.add(n.split("/")[1])
             order=["arm64-v8a","armeabi-v7a","armeabi","x86","x86_64","mips"]
             info.architectures=[a for a in order if a in archs]+sorted(archs-set(order))
-            if full:
+            if not full and (icon_id or round_id):
+                # Quick and full reads must select the same launcher artwork.
+                # Without ARSC the ZIP-wide fallback may show a library asset
+                # and hide the adaptive icon during the initial preview.
+                try:
+                    ab=self._first(zf,"resources.arsc")
+                    if ab is not None: arsc.parse(ab)
+                except Exception: pass
+            if icon_id or round_id:
                 self._load_icon(info,zf,arsc,icon_id,round_id,names,zmap)
-            else:
+            elif not full:
                 fb=_fallback_icon(names)
                 if fb:
                     try: info.icon_bytes=zf.read(fb); info.icon_path=fb; info.icon_kind=_kind_of(fb,info.icon_bytes)
                     except Exception: pass
-                # 快速预览也兜矢量: 只在这种包(位图缺失/过小)才补解析 resources.arsc, 常包不付代价
-                if _icon_is_blank(info.icon_bytes) and (icon_id or round_id) and _render_vector_icon is not None:
-                    try: have=bool(arsc.entries(icon_id or round_id))
-                    except Exception: have=False
-                    if not have:
-                        try:
-                            ab=self._first(zf,"resources.arsc")
-                            if ab is not None: arsc.parse(ab)
-                        except Exception: pass
-                    self._maybe_vector_icon(info,zf,arsc,icon_id,round_id,names,zmap)
             if full:
                 self._read_signatures(info,self.path,names,zf)
                 self._detect_packers(info,zf,names)
@@ -346,6 +344,7 @@ class ApkReader:
         #  两边字符串永远不相等 —— 所以再按"原始字节"兜一次。
         def hit(p):
             return _zip_name(zmap,names,p)
+        adaptive_ids=[]
         for rid in (icon_id,round_id):
             if not rid: continue
             for e in arsc.entries(rid):
@@ -360,9 +359,20 @@ class ApkReader:
                     if zf.getinfo(q).file_size > (4<<20): continue
                     d=parse_axml(zf.read(q))
                     if getattr(getattr(d,"root",None),"tag","")=="adaptive-icon":
-                        info.adaptive_icon=True; break
+                        info.adaptive_icon=True
+                        adaptive_ids.append(rid)
+                        break
                 except Exception: pass
-            if info.adaptive_icon: break
+        # An adaptive icon is the launcher-facing artwork; legacy density
+        # bitmaps in the same resource entry are only for older Android.
+        # Render that XML first so a large fallback/library bitmap cannot win.
+        if info.adaptive_icon:
+            for rid in (icon_id,round_id):
+                if rid in adaptive_ids and ApkReader._maybe_vector_icon(
+                        info,zf,arsc,icon_id,round_id,names,zmap,force=True,ids=(rid,)):
+                    break
+            if info.icon_bytes and info.icon_path and info.icon_kind=="png":
+                return
         chosen=None; chosen_zip=None; best=-1
         for rid in (icon_id,round_id):
             if not rid: continue
@@ -390,13 +400,13 @@ class ApkReader:
         # So Novel 这类包 application@icon 一条位图都没有, 链路全是 <vector>/<adaptive-icon>。
         ApkReader._maybe_vector_icon(info,zf,arsc,icon_id,round_id,names,zmap)
     @staticmethod
-    def _maybe_vector_icon(info,zf,arsc,icon_id,round_id,names,zmap=None):
+    def _maybe_vector_icon(info,zf,arsc,icon_id,round_id,names,zmap=None,force=False,ids=None):
         """图标字节缺失 / 小到没法看 / 只是一张纯色图时, 用 <vector>/<adaptive-icon>/<layer-list>
         渲染一张 216px PNG。Moon Reader Pro 这类包的图标是"自适应图标 + 纯色背景 PNG",
         按位图取只会拿到那块底色, 必须合成 foreground 才看得出是图标。"""
-        if not _icon_is_blank(info.icon_bytes) or _render_vector_icon is None:
-            return
-        for rid in (icon_id,round_id):
+        if (not force and not _icon_is_blank(info.icon_bytes)) or _render_vector_icon is None:
+            return False
+        for rid in (ids if ids is not None else (icon_id,round_id)):
             if not rid: continue
             try:
                 png=_render_vector_icon(zf,arsc,lambda p:_zip_name(zmap,names,p),rid)
@@ -409,7 +419,8 @@ class ApkReader:
             except Exception:
                 src=None
             if src: info.icon_path=src
-            return
+            return True
+        return False
     @staticmethod
     def _read_signatures(info,path,names,zf):
         sig=[n for n in names if n.startswith("META-INF/") and n.upper().endswith((".RSA",".DSA",".EC"))]

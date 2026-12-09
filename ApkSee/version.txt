@@ -1,6 +1,11 @@
-APK INFO VIEWER 2.1.8
+APK INFO VIEWER 2.1.9
 
 变更:
+2.1.9
+- **修复多款 APK 图标显示错误**: 自适应图标优先于旧版密度位图与 APK 内普通图片；图标背景支持颜色资源和渐变，合成后应用圆角透明遮罩。快速预览与完整解析统一使用 ARSC 图标链。
+- **修复狐猴浏览器资源表解析异常**: `0x0204` 是 overlayable 元数据而非稀疏资源类型；按 `ResTable_type` 的 `SPARSE` / `OFFSET16` 标志读取条目，并校验块内偏移，避免异常回退到库图片。
+- 新增 `tests/test_sample_icons.py`，覆盖测试用目录下的 APK、渐变背景、圆角透明和 quick/full 一致性。
+
 2.1.8
 - **无 Pillow 时纯色 PNG 判定无效**: `_png_is_flat()` 原来只对解压出来的字节去重,
   RGBA/RGB 每行还带 filter 字节和多个颜色通道, 纯色图的字节种类也远超 3, 于是恒返回

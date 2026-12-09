@@ -2,7 +2,8 @@ from __future__ import annotations
 from typing import Dict, List, Optional, Tuple
 from .res import (RES_TABLE_TYPE,RES_TABLE_PACKAGE_TYPE,RES_TABLE_TYPE_TYPE,RES_STRING_POOL_TYPE,
     TYPE_STRING,TYPE_DYN_STRING,check_size,decode_string_pool,u16,u32)
-RES_TABLE_SPARSE_TYPE_TYPE=0x0204
+FLAG_SPARSE=0x01
+FLAG_OFFSET16=0x02
 class Entry:
     __slots__=("data_type","data","value","density","sdk","lang","region")
     def __init__(self,dt,data,val,den,sdk,lang="",region=""):
@@ -32,8 +33,9 @@ class ResourceTable:
             try: c,h,cs=check_size(buf,cur)
             except Exception: break
             if cs<=0: break
-            if c==RES_TABLE_TYPE_TYPE: self._pt(buf,cur,pkg,kp)
-            elif c==RES_TABLE_SPARSE_TYPE_TYPE: self._ps(buf,cur,pkg,kp)
+            if c==RES_TABLE_TYPE_TYPE:
+                try: self._pt(buf,cur,pkg,kp)
+                except Exception: pass
             cur+=cs
     @staticmethod
     def _cfg(buf,co):
@@ -54,25 +56,49 @@ class ResourceTable:
         if dt in (TYPE_STRING,TYPE_DYN_STRING) and 0<=data<len(pool): val=pool[data]
         return dt,data,val
     def _pt(self,buf,off,pkg,kp):
-        tid=buf[off+8]; ec=u32(buf,off+12); es=u32(buf,off+16); csize=u32(buf,off+20)
+        tid=buf[off+8]; flags=buf[off+9]; ec=u32(buf,off+12); es=u32(buf,off+16); csize=u32(buf,off+20)
+        _,hs,chunk_size=check_size(buf,off); chunk_end=off+chunk_size
         den,sdk,lang,reg=self._cfg(buf,off+20); po=off+20+csize; vp=self._global_pool or kp
         try:
             pt,_,_=check_size(buf,po)
             if pt==RES_STRING_POOL_TYPE: vp=decode_string_pool(buf,po)
         except Exception: pass
-        tb=off+es-ec*4
-        for i in range(ec):
-            if tb<0 or tb+i*4+4>len(buf): break
-            eo=u32(buf,tb+i*4)
-            if eo==0xFFFFFFFF: continue
-            e=off+es+eo; vo=e+u16(buf,e); dt,data,val=self._val(buf,vo,vp)
-            self._entries.setdefault((pkg<<24)|(tid<<16)|i,[]).append(Entry(dt,data,val,den,sdk,lang,reg))
-    def _ps(self,buf,off,pkg,kp):
-        tid=buf[off+8]; ec=u32(buf,off+12); es=u32(buf,off+16)
-        den,sdk,lang,reg=self._cfg(buf,off+20); vp=self._global_pool or kp
-        tb=off+es-ec*4
-        for i in range(ec):
-            idx=u16(buf,tb+i*4); eo=u16(buf,tb+i*4+2); e=off+es+eo; vo=e+u16(buf,e)
+        if es>chunk_size or es<hs:
+            return
+        if flags&FLAG_SPARSE:
+            # Sparse type chunks store (entry index, offset/4) pairs. The
+            # 0x0204 chunk id is overlayable metadata, not a sparse type.
+            table_off=off+hs
+            if ec>(es-hs)//4:
+                return
+            slots=[]
+            for j in range(ec):
+                idx=u16(buf,table_off+j*4); rel=u16(buf,table_off+j*4+2)*4
+                slots.append((idx,rel))
+        elif flags&FLAG_OFFSET16:
+            table_off=off+hs
+            if ec>(es-hs)//2:
+                return
+            slots=[]
+            for idx in range(ec):
+                short=u16(buf,table_off+idx*2)
+                if short!=0xFFFF:
+                    slots.append((idx,short*4))
+        else:
+            table_off=off+es-ec*4
+            if table_off<off+hs or table_off+ec*4>off+es or off+es>chunk_end:
+                return
+            slots=[]
+            for idx in range(ec):
+                rel=u32(buf,table_off+idx*4)
+                if rel!=0xFFFFFFFF:
+                    slots.append((idx,rel))
+        for idx,rel in slots:
+            e=off+es+rel
+            if e+8>chunk_end: continue
+            try: entry_size=u16(buf,e); vo=e+entry_size
+            except Exception: continue
+            if entry_size<8 or vo+8>chunk_end: continue
             dt,data,val=self._val(buf,vo,vp)
             self._entries.setdefault((pkg<<24)|(tid<<16)|idx,[]).append(Entry(dt,data,val,den,sdk,lang,reg))
     def entries(self,rid): return self._entries.get(rid,[])

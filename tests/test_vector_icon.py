@@ -158,17 +158,21 @@ def t_vector_apk():
 
 
 def t_no_regression():
-    print("== 3. 位图图标不退化 ==")
+    print("== 3. 位图与自适应图标选择 ==")
     for apk, kind in ((BITMAP_APK, "webp"), (NEWPIPE, "png")):
         if not os.path.exists(apk):
             print("  [skip] 没有 %s" % os.path.basename(apk))
             continue
         info = R.ApkReader(apk).read()
         raw = info.icon_bytes or b""
-        check(len(raw) > 4096, "%s 仍取到完整位图" % os.path.basename(apk)[:16], "%d B" % len(raw))
-        check(info.icon_kind == kind, "%s 图标格式仍是 %s" % (os.path.basename(apk)[:16], kind), info.icon_kind)
-        if kind == "png":
-            check(min(dims(raw)) >= 48, "%s 尺寸没被换成小图" % os.path.basename(apk)[:16], str(dims(raw)))
+        if info.adaptive_icon:
+            check(raw[:8] == b"\x89PNG\r\n\x1a\n", "%s 自适应图标渲染成 PNG" % os.path.basename(apk)[:16], info.icon_kind)
+            check(dims(raw) == (216, 216), "%s 自适应图标尺寸正确" % os.path.basename(apk)[:16], str(dims(raw)))
+        else:
+            check(len(raw) > 4096, "%s 仍取到完整位图" % os.path.basename(apk)[:16], "%d B" % len(raw))
+            check(info.icon_kind == kind, "%s 图标格式仍是 %s" % (os.path.basename(apk)[:16], kind), info.icon_kind)
+            if kind == "png":
+                check(min(dims(raw)) >= 48, "%s 尺寸没被换成小图" % os.path.basename(apk)[:16], str(dims(raw)))
 
 
 def main():
