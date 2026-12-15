@@ -67,7 +67,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.11"
+APP_VER   = "2.1.12"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 

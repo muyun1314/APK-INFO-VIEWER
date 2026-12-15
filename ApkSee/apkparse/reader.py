@@ -91,6 +91,12 @@ class ApkInfo:
     inner_apk:str=""
     splits:List[dict]=field(default_factory=list)
     obb:List[dict]=field(default_factory=list)
+    # 图标来源(内部用, 不进报告): 声明的资源 id / 是否真的从资源里取到了 /
+    # 图标来自哪个分包
+    icon_rid:int=0
+    round_rid:int=0
+    icon_from_resource:bool=False
+    icon_split:str=""
     def signatures_summary(self):
         p=[]
         if self.sign_v1:p.append("v1 (JAR)")
@@ -244,6 +250,12 @@ class ApkReader:
                 res.inner_apk=cand
                 res.obb=obb
                 res.splits=self._split_meta(zf,inner,cand,parse=full)
+                # 有的包把启动图标只放进某个密度 split(高德地图这个 .apks 就是:
+                # base 的资源表里查不到 icon 那个 id, xxhdpi split 里才有)。
+                # base 取不到图标时, 把各 split 的资源表合起来再找一次。
+                if (res.icon_rid or res.round_rid) and not res.icon_from_resource:
+                    try: self._icon_from_splits(res,zf,inner,cand)
+                    except Exception: pass
                 # base 里没有本地库时, ABI 由各 split 提供; 合并后徽章行才不会写"通用"
                 if res.splits:
                     got=[s["abi"] for s in res.splits if s.get("abi")]
@@ -291,6 +303,58 @@ class ApkReader:
         for n in sorted(inner,key=lambda x:(-zf.getinfo(x).file_size,x)):
             add(n)
         return cands
+    @staticmethod
+    def _icon_from_splits(info,outer,inner,base):
+        """base 的资源表里没有图标, 就到各 split 的资源表里找。
+
+        代价: 要把 split 的整包读进内存(ZIP 不能随机读清单)。所以只在内层
+        APK 不超过 200MB、累计不超过 256MB 时做, 且只在本就需要兜底时做。"""
+        tables=[]; zips=[]; split_names=[]
+        base_zf=None
+        try:
+            base_zf=zipfile.ZipFile(io.BytesIO(outer.read(base)))
+            zips.append(base_zf)
+            try:
+                t=ResourceTable(); t.parse(base_zf.read("resources.arsc")); tables.append(t)
+            except Exception: pass
+            budget=256*1024*1024
+            for n in inner:
+                if n==base: continue
+                try: size=outer.getinfo(n).file_size
+                except Exception: size=0
+                if size<=0 or size>200*1024*1024 or size>budget: continue
+                budget-=size
+                try:
+                    z=zipfile.ZipFile(io.BytesIO(outer.read(n)))
+                except Exception:
+                    continue
+                zips.append(z); split_names.append(n)
+                try:
+                    if "resources.arsc" in z.namelist():
+                        t=ResourceTable(); t.parse(z.read("resources.arsc")); tables.append(t)
+                except Exception: pass
+            if len(tables)<=1:
+                return False
+            mz=_MultiZip(zips)
+            ApkReader._load_icon(info,mz,_MultiArsc(tables),
+                                 info.icon_rid,info.round_rid,mz.namelist(),None)
+            if info.icon_from_resource and info.icon_bytes:
+                # 记下图标实际来自哪个分包(报告里可以说明)
+                path=info.icon_path
+                try: in_base=path in base_zf.namelist()
+                except Exception: in_base=False
+                if not in_base:
+                    for z,n in zip(zips[1:],split_names):
+                        try:
+                            if path in z.namelist():
+                                info.icon_split=n; break
+                        except Exception: pass
+                return True
+            return False
+        finally:
+            for z in zips:
+                try: z.close()
+                except Exception: pass
     @staticmethod
     def _split_meta(zf,inner,base,parse=False):
         """分包清单: 先用名字识别维度, 完整解析时再读每个 split 的清单校正。"""
@@ -538,6 +602,7 @@ class ApkReader:
         #  NP 管理器这类包更进一步: ZIP 条目名的字节本身就不是合法 UTF-8(如 \xdb\xa6\xdb\xa7),
         #  zipfile 按 cp437 解码后拿到 "█ª█º", 而 ARSC 里存的是同样字节的 UTF-8 文本,
         #  两边字符串永远不相等 —— 所以再按"原始字节"兜一次。
+        info.icon_rid=int(icon_id or 0); info.round_rid=int(round_id or 0)
         def hit(p):
             return _zip_name(zmap,names,p)
         adaptive_ids=[]
@@ -586,11 +651,15 @@ class ApkReader:
                 except Exception: continue
                 if fs>best: best,chosen,chosen_zip=fs,p,q
         if chosen is None:
-            chosen=_fallback_icon(names); chosen_zip=chosen
+            # 这里不再退回 _fallback_icon: 清单里声明了 icon 却解析不出来时,
+            # 随便挑一张 res/ 里的图只会显示成"进度条关闭按钮"这类错图。
+            # 容器包会由 _read_bundle 再去各 split 的资源表里找一次。
+            chosen=None
         if chosen:
             try:
                 info.icon_bytes=zf.read(chosen_zip or chosen)
                 info.icon_path=chosen; info.icon_kind=_kind_of(chosen,info.icon_bytes)
+                info.icon_from_resource=True
             except Exception: pass
         # 位图没有 / 太小(如混淆包里 12x12 的空白九宫格)时, 把矢量图标渲染成位图。
         # So Novel 这类包 application@icon 一条位图都没有, 链路全是 <vector>/<adaptive-icon>。
@@ -615,6 +684,7 @@ class ApkReader:
             except Exception:
                 src=None
             if src: info.icon_path=src
+            info.icon_from_resource=True
             return True
         return False
     @staticmethod
@@ -709,6 +779,65 @@ def _container_kind(path,names):
             if n.lower().endswith(".apk") and not n.endswith("/"):
                 return "ZIP"
     return ""
+
+
+class _MultiZip:
+    """把容器里的多个内层 APK 当成一个虚拟 ZIP 读。
+
+    bundletool / 各种重打包工具会把 base 的资源表留在 base, 而把某个密度的
+    启动图标只放进 split_config.<dpi>.apk —— 只读 base 就找不到图标。
+    """
+    def __init__(self,zips):
+        self.zips=[z for z in zips if z is not None]
+        self._names=None
+
+    def namelist(self):
+        if self._names is None:
+            seen=[]; got=set()
+            for z in self.zips:
+                try: names=z.namelist()
+                except Exception: continue
+                for n in names:
+                    if n not in got:
+                        got.add(n); seen.append(n)
+            self._names=seen
+        return self._names
+
+    def _find(self,name):
+        for z in self.zips:
+            try:
+                if name in z.namelist(): return z
+            except Exception:
+                continue
+        return None
+
+    def read(self,name):
+        z=self._find(name)
+        if z is None: raise KeyError(name)
+        return z.read(name)
+
+    def open(self,name):
+        z=self._find(name)
+        if z is None: raise KeyError(name)
+        return z.open(name)
+
+    def getinfo(self,name):
+        z=self._find(name)
+        if z is None: raise KeyError(name)
+        return z.getinfo(name)
+
+
+class _MultiArsc:
+    """多张资源表按顺序查找同一个资源 id(先 base, 再各 split)。"""
+    def __init__(self,tables):
+        self.tables=[t for t in tables if t is not None]
+
+    def entries(self,rid):
+        out=[]
+        for t in self.tables:
+            try: out.extend(t.entries(rid))
+            except Exception: pass
+        return out
 
 
 def _too_small_icon(raw):

@@ -1,6 +1,18 @@
-APK INFO VIEWER 2.1.11
+APK INFO VIEWER 2.1.12
 
 变更:
+2.1.12
+- **.apks 读不出图标**: 有的包把 application@icon 声明的资源只放进某个密度分包,
+  base.apk 的资源表里查不到那个 id, 图标就是空的。现在 base 取不到图标时, 把各
+  split 的资源表合起来再找一次(用虚拟 ZIP 跨内层包读文件), 实测高德地图这个
+  .apks 能从 split_config.xxhdpi.apk 里取到 res/drawable-xxhdpi-v4/v3_icon.png,
+  快速预览与完整解析一致。单个内层包超过 200MB、或累计超过 256MB 时不合并,
+  不为一张图标吃内存。
+- **不再拿无关图片当图标**: 清单声明了 icon 但资源表里查不到时, 旧逻辑会从 res/
+  里挑一张"看着像图标"的图 —— 高德这里挑到的是 progress_view_close_white.png
+  (一张白色关闭按钮), 看起来像图标丢了。现在宁可不显示, 也不显示错图。
+- .xapk 路径不受影响: VesselFinder 仍是 216×216 的自适应图标。
+
 2.1.11
 - **支持 xapk / apks / apkm 容器**: 这三种外壳本质是 ZIP 里装着 base + 分包(+OBB),
   以前直接当 APK 解析, 打开就报"缺少 AndroidManifest.xml"。现在先选主包

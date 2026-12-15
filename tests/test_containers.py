@@ -25,7 +25,8 @@ SRC = os.path.join(ROOT, "ApkSee", "apksee.pyw")
 BASE_APK = os.path.join(ROOT, "samples", "app-release.apk")
 
 sys.path.insert(0, os.path.join(ROOT, "ApkSee"))
-from apkparse.reader import ApkReader, split_line  # noqa: E402
+from apkparse.reader import ApkReader, ApkInfo, split_line, _MultiZip, _MultiArsc  # noqa: E402
+from apkparse.arsc import ResourceTable, Entry  # noqa: E402
 
 FAILS = []
 
@@ -125,7 +126,52 @@ def main():
     f6 = ApkReader(p6).read()
     check(f6.container_kind == "ZIP" and f6.package, "无扩展名按内容识别", f6.container_kind)
 
-    print("\n== 6. 改名保留扩展名 ==")
+    print("\n== 6. 图标: 查不到时不许乱抓图 / split 资源表可合并 ==")
+    # 6a. 清单声明的 icon id 在资源表里没有条目时, 以前会从 res/ 里随手挑一张
+    #     (高德 .apks 就显示成了 progress_view_close_white.png), 现在必须留空。
+    with zipfile.ZipFile(BASE_APK) as bz:
+        info = ApkInfo(path=BASE_APK)
+        ApkReader._load_icon(info, bz, ResourceTable(), 0x7F00FFFF, 0, bz.namelist())
+        check(not info.icon_bytes, "资源表查不到图标时不拿无关图片顶替",
+              info.icon_path)
+        check(info.icon_from_resource is False, "未标记为从资源取到")
+
+        # 6b. 资源表里真有条目时仍然正常取图
+        table = ResourceTable()
+        png = next(n for n in bz.namelist()
+                   if n.lower().endswith(".png") and bz.getinfo(n).file_size > 2000)
+        table._entries[0x7F00FFFF] = [Entry(3, 0, png, 0, 0, "", "")]
+        info2 = ApkInfo(path=BASE_APK)
+        ApkReader._load_icon(info2, bz, table, 0x7F00FFFF, 0, bz.namelist())
+        check(info2.icon_bytes and info2.icon_path == png, "有条目时正常读到图标",
+              info2.icon_path)
+
+    # 6c. 多张资源表 / 多个内层 ZIP 合并查找
+    import io as _io
+    t1 = ResourceTable(); t2 = ResourceTable()
+    t2._entries[0x7F001234] = [Entry(3, 0, "res/x.png", 0, 0, "", "")]
+    ma = _MultiArsc([t1, t2])
+    check(len(_MultiArsc([t1, t2]).entries(0x7F001234)) == 1, "多资源表按顺序合并",
+          len(ma.entries(0x7F001234)))
+    b1 = _io.BytesIO(); b2 = _io.BytesIO()
+    with zipfile.ZipFile(b1, "w") as z: z.writestr("a.txt", b"A")
+    with zipfile.ZipFile(b2, "w") as z: z.writestr("b.txt", b"B")
+    mz = _MultiZip([zipfile.ZipFile(b1), zipfile.ZipFile(b2)])
+    check(mz.read("b.txt") == b"B", "虚拟 ZIP 能读到第二个内层包里的文件")
+    check(mz.getinfo("b.txt").file_size == 1, "虚拟 ZIP 的 getinfo 走对了包")
+
+    # 6d. 真实样本(本机有才测): 高德 .apks 的图标只存在于 xxhdpi split
+    real = r"C:\Users\D\Desktop\高德地图V16.12.0.1395谷歌版.apks"
+    if os.path.isfile(real):
+        fr = ApkReader(real).read()
+        check(fr.icon_from_resource and fr.icon_split == "split_config.xxhdpi.apk",
+              "真实 .apks: 图标从 xxhdpi 分包取到", (fr.icon_split, fr.icon_path))
+        check("v3_icon.png" in (fr.icon_path or ""), "真实 .apks: 图标文件正确",
+              fr.icon_path)
+    else:
+        print("  [skip] 本机没有高德 .apks 样本")
+
+    print("\n== 7. 改名保留扩展名 ==")
     loader = importlib.machinery.SourceFileLoader("apksee_b", SRC)
     spec = importlib.util.spec_from_loader("apksee_b", loader)
     mod = importlib.util.module_from_spec(spec)
