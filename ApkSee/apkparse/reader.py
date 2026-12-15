@@ -253,8 +253,10 @@ class ApkReader:
                 # 有的包把启动图标只放进某个密度 split(高德地图这个 .apks 就是:
                 # base 的资源表里查不到 icon 那个 id, xxhdpi split 里才有)。
                 # base 取不到图标时, 把各 split 的资源表合起来再找一次。
+                # quick 不做: 要读/解析好几个 split 资源表, 会把首屏拖慢一秒多;
+                # 完整解析在后台进程里跑, 图标很快会补上。
                 if (res.icon_rid or res.round_rid) and not res.icon_from_resource:
-                    try: self._icon_from_splits(res,zf,inner,cand)
+                    try: self._icon_from_splits(res,zf,inner,cand,base_blob=blob,density_only=not full)
                     except Exception: pass
                 # base 里没有本地库时, ABI 由各 split 提供; 合并后徽章行才不会写"通用"
                 if res.splits:
@@ -304,22 +306,36 @@ class ApkReader:
             add(n)
         return cands
     @staticmethod
-    def _icon_from_splits(info,outer,inner,base):
+    def _icon_from_splits(info,outer,inner,base,base_blob=None,density_only=False):
         """base 的资源表里没有图标, 就到各 split 的资源表里找。
+
+        density_only=True(quick 阶段)只翻密度分包 —— 启动图标只可能按密度分发,
+        语言/ABI 分包不会有, 少读几个包能让首屏快一秒多。
+
+        base_blob 是已经读进内存的 base APK, 传进来就不必再把 130MB 解压一遍。
 
         代价: 要把 split 的整包读进内存(ZIP 不能随机读清单)。所以只在内层
         APK 不超过 200MB、累计不超过 256MB 时做, 且只在本就需要兜底时做。"""
         tables=[]; zips=[]; split_names=[]
         base_zf=None
         try:
-            base_zf=zipfile.ZipFile(io.BytesIO(outer.read(base)))
+            if base_blob is not None:
+                base_zf=zipfile.ZipFile(io.BytesIO(base_blob))
+            else:
+                base_zf=zipfile.ZipFile(io.BytesIO(outer.read(base)))
             zips.append(base_zf)
-            try:
-                t=ResourceTable(); t.parse(base_zf.read("resources.arsc")); tables.append(t)
-            except Exception: pass
+            cached=getattr(info,"_arsc_cache",None)
+            if cached is not None:
+                tables.append(cached)
+            else:
+                try:
+                    t=ResourceTable(); t.parse(base_zf.read("resources.arsc")); tables.append(t)
+                except Exception: pass
             budget=256*1024*1024
             for n in inner:
                 if n==base: continue
+                if density_only and not _split_dims(n.rsplit("/",1)[-1])[2]:
+                    continue
                 try: size=outer.getinfo(n).file_size
                 except Exception: size=0
                 if size<=0 or size>200*1024*1024 or size>budget: continue
@@ -429,11 +445,24 @@ class ApkReader:
                     except Exception: arsc=ResourceTable()
             else:
                 arsc=ResourceTable()
+            # 应用名/图标往往都是资源引用, 必须先把资源表读出来再解析文字,
+            # 否则 quick 阶段只能拿到包名(或 activity 里某个占位字符串)。
+            _pre_app=next(iter(doc.elements("application")),None)
+            if _pre_app is not None:
+                _al=_attr(_pre_app,"label"); _ai=_attr(_pre_app,"icon"); _ar=_attr(_pre_app,"roundIcon")
+                if _al is not None and _al.resource_ref: label_ref=_al.resource_ref
+                if _ai is not None and _ai.resource_ref: icon_id=_ai.resource_ref
+                if _ar is not None and _ar.resource_ref: round_id=_ar.resource_ref
+            if not full and (label_ref or icon_id or round_id):
+                try:
+                    ab=self._first(zf,"resources.arsc")
+                    if ab is not None: arsc.parse(ab)
+                except Exception: pass
             def res(a,prefer=None):
                 if a is None: return None
                 if a.resolved is not None: return a.resolved
                 if a.raw_value is not None: return a.raw_value
-                if full and a.resource_ref: return arsc.resolve_string(a.resource_ref,prefer)
+                if a.resource_ref: return arsc.resolve_string(a.resource_ref,prefer)
                 return None
             info.package=self._text(root,"package",ns="")
             info.version_name=self._text(root,"versionName") or ""
@@ -510,14 +539,6 @@ class ApkReader:
                 if n.startswith("lib/") and len(n.split("/"))>=3: archs.add(n.split("/")[1])
             order=["arm64-v8a","armeabi-v7a","armeabi","x86","x86_64","mips"]
             info.architectures=[a for a in order if a in archs]+sorted(archs-set(order))
-            if not full and (icon_id or round_id):
-                # Quick and full reads must select the same launcher artwork.
-                # Without ARSC the ZIP-wide fallback may show a library asset
-                # and hide the adaptive icon during the initial preview.
-                try:
-                    ab=self._first(zf,"resources.arsc")
-                    if ab is not None: arsc.parse(ab)
-                except Exception: pass
             if icon_id or round_id:
                 self._load_icon(info,zf,arsc,icon_id,round_id,names,zmap)
             elif not full:
@@ -529,6 +550,7 @@ class ApkReader:
                 self._read_signatures(info,self.path,names,zf,blob=sig_blob)
                 self._detect_packers(info,zf,names)
                 info.sdk_level_name=_sdk_level_name(info.target_sdk or info.min_sdk)
+            info._arsc_cache=arsc          # 容器兜底找图标时复用, 不用再解析一遍
             return info
         finally:
             zf.close()

@@ -67,7 +67,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.12"
+APP_VER   = "2.1.13"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -3916,10 +3916,43 @@ class ApkViewer(tk.Tk):
         self.path_label.config(text=path)
         self.title_lbl.config(text="正在解析…")
         self.sub_lbl.config(text="")
+        # 先给个占位, 别让上一个文件的图标/按钮状态留在界面上
         try:
-            qi = ApkReader(path).read_quick()          # 同步, 仅 ~12ms, 首屏立刻有内容
+            self._icon_last = None
+            self.icon_canvas.delete("all")
+            self.icon_canvas.create_text(int(36 * self._s), int(36 * self._s),
+                                         text="…", fill=MUTED, font=(FONT, 11, "bold"))
         except Exception:
-            qi = self._err_info(path, traceback.format_exc())
+            pass
+        self._enable_actions(can_icon=False, can_fix=False, can_rename=False, can_any=False)
+        # 首屏解析放到后台线程: 大容器包(高德 157MB / 红果 178MB)要先解压 base.apk,
+        # 同步跑会把窗口冻住一两秒, 看起来像"点了没反应"。线程只算数据, Tk 控件
+        # 仍然只在主线程里碰, 完成后再 render。
+        self._quick_token = getattr(self, "_quick_token", 0) + 1
+        token = self._quick_token
+        box = {}
+
+        def work():
+            try:
+                box["r"] = ApkReader(path).read_quick()
+            except Exception:
+                box["r"] = self._err_info(path, traceback.format_exc())
+
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll():
+            if token != getattr(self, "_quick_token", 0):
+                return                      # 用户又打开了别的文件, 这次结果作废
+            if "r" not in box:
+                self._later(25, poll)
+                return
+            self._after_quick(box.pop("r"), path, token)
+
+        self._later(15, poll)
+
+    def _after_quick(self, qi, path, token):
+        if token != getattr(self, "_quick_token", 0) or path != self.current_path:
+            return
         self.render(qi)
         if getattr(qi, "error", ""):
             return

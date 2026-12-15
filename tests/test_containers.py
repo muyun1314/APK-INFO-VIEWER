@@ -73,6 +73,8 @@ def main():
     check(q.container_kind == "XAPK", "识别为 XAPK", q.container_kind)
     check(q.inner_apk == "base.apk", "选中 base.apk", q.inner_apk)
     check(q.package == f.package and q.package, "主包清单可读", q.package)
+    check(q.app_name == f.app_name and q.app_name,
+          "快速预览直接显示应用名(不是包名)", (q.app_name, f.app_name))
     check(len(f.splits) == 3, "三个分包", len(f.splits))
     abi = {s["abi"] for s in f.splits if s["abi"]}
     lang = {s["lang"] for s in f.splits if s["lang"]}
