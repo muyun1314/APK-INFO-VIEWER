@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from apkparse import ApkReader
 from apkparse.reader import ApkInfo
 from apkparse.reader import human_size
+from apkparse.reader import split_line
 from apkparse.worker import parse_full, _syspath_init
 
 def _res_base():
@@ -66,7 +67,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.10"
+APP_VER   = "2.1.11"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -1952,6 +1953,108 @@ _I18N["tr"] = {
     '只读查看 APK 的签名 / 权限 / 加固信息，不安装也不运行 APK': 'Salt okunur: imza / izinler / paketleyici',
 }
 
+# 2.1.11 新增文案(容器格式)。单独放一张表, 免得在 16 个语言的大字典里翻找插错位置。
+_I18N_EXTRA = {
+    "en": {"打包格式": "Package format", "主包": "Main APK", "分包": "Splits",
+           "OBB 数据包": "OBB data",
+           "容器包本身已是标准格式，无需改回": "This bundle is already in its standard format",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "Select a package (.apk / .xapk / .apks / .apkm, renamed APKs too)"},
+    "ja": {"打包格式": "パッケージ形式", "主包": "メイン APK", "分包": "分割 APK",
+           "OBB 数据包": "OBB データ",
+           "容器包本身已是标准格式，无需改回": "この形式はすでに標準です",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "パッケージを選択 (.apk / .xapk / .apks / .apkm)"},
+    "ko": {"打包格式": "패키지 형식", "主包": "기본 APK", "分包": "분할 APK",
+           "OBB 数据包": "OBB 데이터",
+           "容器包本身已是标准格式，无需改回": "이 형식은 이미 표준입니다",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "패키지 선택 (.apk / .xapk / .apks / .apkm)"},
+    "fr": {"打包格式": "Format du paquet", "主包": "APK principal", "分包": "APK fractionnés",
+           "OBB 数据包": "Données OBB",
+           "容器包本身已是标准格式，无需改回": "Ce format est déjà standard",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "Choisir un paquet (.apk / .xapk / .apks / .apkm)"},
+    "de": {"打包格式": "Paketformat", "主包": "Haupt-APK", "分包": "Split-APKs",
+           "OBB 数据包": "OBB-Daten",
+           "容器包本身已是标准格式，无需改回": "Dieses Format ist bereits Standard",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "Paket wählen (.apk / .xapk / .apks / .apkm)"},
+    "es": {"打包格式": "Formato del paquete", "主包": "APK principal", "分包": "APK divididos",
+           "OBB 数据包": "Datos OBB",
+           "容器包本身已是标准格式，无需改回": "Este formato ya es estándar",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "Elegir un paquete (.apk / .xapk / .apks / .apkm)"},
+    "pt": {"打包格式": "Formato do pacote", "主包": "APK principal", "分包": "APKs divididos",
+           "OBB 数据包": "Dados OBB",
+           "容器包本身已是标准格式，无需改回": "Este formato já é padrão",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "Escolher um pacote (.apk / .xapk / .apks / .apkm)"},
+    "ru": {"打包格式": "Формат пакета", "主包": "Основной APK", "分包": "Split-APK",
+           "OBB 数据包": "Данные OBB",
+           "容器包本身已是标准格式，无需改回": "Этот формат уже стандартный",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "Выберите пакет (.apk / .xapk / .apks / .apkm)"},
+    "it": {"打包格式": "Formato pacchetto", "主包": "APK principale", "分包": "APK divisi",
+           "OBB 数据包": "Dati OBB",
+           "容器包本身已是标准格式，无需改回": "Questo formato è già standard",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "Scegli un pacchetto (.apk / .xapk / .apks / .apkm)"},
+    "nl": {"打包格式": "Pakketindeling", "主包": "Hoofd-APK", "分包": "Split-APK's",
+           "OBB 数据包": "OBB-gegevens",
+           "容器包本身已是标准格式，无需改回": "Dit formaat is al standaard",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "Kies een pakket (.apk / .xapk / .apks / .apkm)"},
+    "hi": {"打包格式": "पैकेज प्रारूप", "主包": "मुख्य APK", "分包": "स्प्लिट APK",
+           "OBB 数据包": "OBB डेटा",
+           "容器包本身已是标准格式，无需改回": "यह प्रारूप पहले से मानक है",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "पैकेज चुनें (.apk / .xapk / .apks / .apkm)"},
+    "th": {"打包格式": "รูปแบบแพ็กเกจ", "主包": "APK หลัก", "分包": "APK แยก",
+           "OBB 数据包": "ข้อมูล OBB",
+           "容器包本身已是标准格式，无需改回": "รูปแบบนี้เป็นมาตรฐานอยู่แล้ว",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "เลือกแพ็กเกจ (.apk / .xapk / .apks / .apkm)"},
+    "vi": {"打包格式": "Định dạng gói", "主包": "APK chính", "分包": "APK tách",
+           "OBB 数据包": "Dữ liệu OBB",
+           "容器包本身已是标准格式，无需改回": "Định dạng này đã là chuẩn",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "Chọn gói (.apk / .xapk / .apks / .apkm)"},
+    "id": {"打包格式": "Format paket", "主包": "APK utama", "分包": "APK terpisah",
+           "OBB 数据包": "Data OBB",
+           "容器包本身已是标准格式，无需改回": "Format ini sudah standar",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "Pilih paket (.apk / .xapk / .apks / .apkm)"},
+    "tr": {"打包格式": "Paket biçimi", "主包": "Ana APK", "分包": "Bölünmüş APK",
+           "OBB 数据包": "OBB verisi",
+           "容器包本身已是标准格式，无需改回": "Bu biçim zaten standart",
+           "选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)":
+               "Paket seçin (.apk / .xapk / .apks / .apkm)"},
+}
+for _lang_code, _extra in _I18N_EXTRA.items():
+    _I18N.setdefault(_lang_code, {}).update(_extra)
+
+# 设置页里容器格式接管开关的文案
+_BUNDLE_CB_KEY = "同时接管 .xapk / .apks / .apkm（双击查看、右键改名）"
+for _c, _v in {
+    "en": "Also take over .xapk / .apks / .apkm (double-click to view, rename)",
+    "ja": ".xapk / .apks / .apkm も引き継ぐ（ダブルクリックで表示、名前変更）",
+    "ko": ".xapk / .apks / .apkm 도 연결 (더블클릭 보기, 이름 변경)",
+    "fr": "Prendre aussi en charge .xapk / .apks / .apkm (double-clic, renommage)",
+    "de": ".xapk / .apks / .apkm ebenfalls übernehmen (Doppelklick, Umbenennen)",
+    "es": "También .xapk / .apks / .apkm (doble clic para ver, renombrar)",
+    "pt": "Também .xapk / .apks / .apkm (duplo clique, renomear)",
+    "ru": "Также .xapk / .apks / .apkm (двойной щелчок, переименование)",
+    "it": "Anche .xapk / .apks / .apkm (doppio clic, rinomina)",
+    "nl": "Ook .xapk / .apks / .apkm (dubbelklikken, hernoemen)",
+    "hi": ".xapk / .apks / .apkm भी लें (डबल-क्लिक, नाम बदलें)",
+    "th": "รับ .xapk / .apks / .apkm ด้วย (ดับเบิลคลิก, เปลี่ยนชื่อ)",
+    "vi": "Nhận cả .xapk / .apks / .apkm (nhấp đúp, đổi tên)",
+    "id": "Ikut tangani .xapk / .apks / .apkm (klik dua kali, ganti nama)",
+    "tr": ".xapk / .apks / .apkm de üstlenilsin (çift tıkla, yeniden adlandır)",
+}.items():
+    _I18N.setdefault(_c, {})[_BUNDLE_CB_KEY] = _v
+
 # 反向表: 任意语言下的文案 -> 中文原文(也就是词典 key)。换语言时靠它把控件
 # 现有的文字找回来, 再翻成新语言 —— 不需要重建任何控件, 窗口不闪也不跑位。
 _REV = {}
@@ -2112,6 +2215,12 @@ _PREF_ERRORS = []          # 后台线程只往这里记, 由主线程轮询后�
 _PREF_ERR_SHOWN = [False]
 
 
+def _pref_on(name, default=True):
+    """布尔偏好。注册表里存的是字符串, bool("0") 是 True —— 必须显式判。"""
+    v = _pref_get(name, "1" if default else "0")
+    return str(v).strip().lower() not in ("0", "false", "no", "off", "")
+
+
 def _pref_write_failed(msg):
     """记下"设置没写进去"。只记账不弹窗 —— 调用方可能是关联设置的后台线程,
     Tkinter 不是线程安全的, 在 worker 里 messagebox 会不显示/卡住甚至炸。"""
@@ -2269,9 +2378,11 @@ apply_theme("light")  # import 时的安全默认值; main() 会按用户设置�
 FONT = "Microsoft YaHei UI"
 MONO = "Consolas"
 
+CONTAINER_EXTS = (".xapk", ".apks", ".apkm")
 FILETYPES = [
-    ("Android 安装包 (含被重命名的 APK)", "*.apk *.apk.1 *.apk.2 *.apk.3 *.apk.4 *.apk.5 *.apk.6 *.apk.7 *.apk.8 *.apk.9 *.1 *.2 *.3 *.4 *.5 *.6 *.7 *.8 *.9 *.apks *.xapk"),
+    ("Android 安装包 (含被重命名的 APK)", "*.apk *.apk.1 *.apk.2 *.apk.3 *.apk.4 *.apk.5 *.apk.6 *.apk.7 *.apk.8 *.apk.9 *.1 *.2 *.3 *.4 *.5 *.6 *.7 *.8 *.9 *.apks *.xapk *.apkm"),
     ("Android 安装包", "*.apk"),
+    ("安装包集合 (XAPK / APKS / APKM)", "*.xapk *.apks *.apkm"),
     ("所有文件", "*.*"),
 ]
 
@@ -2317,11 +2428,24 @@ def _unique(dst, exclude=None):
     return f"{root} ({n}){ext}"
 
 
+def _rename_ext(path):
+    """改名时要保留的扩展名: 容器包保留自己的, 普通 APK 统一 .apk。
+
+    被浏览器/网盘改过名的 app.xapk.1 也要认 —— 用和分发判定同一套剥法。"""
+    stem = _strip_apk_tail(path or "")
+    low = stem.lower()
+    for ext in CONTAINER_EXTS:
+        if low.endswith(ext):
+            return stem[-len(ext):].lower()
+    return ".apk"
+
+
 def rename_by_app_cli(path):
     """右键菜单/命令行的一键改名: 按应用名静默重命名, 返回 (ok, 说明)。
 
     规则和界面上的「按应用名命名」一致: `应用名_版本名.apk`, 取中文名优先,
-    重名自动加 (2)/(3)。源可以是 app.apk.1 这类衍生扩展名。
+    重名自动加 (2)/(3)。源可以是 app.apk.1 / app.xapk.1 这类衍生扩展名,
+    容器包保留原扩展名(改成 .apk 就打不开了)。
     """
     src = os.path.abspath(path or "")
     if not src or not os.path.isfile(src):
@@ -2336,7 +2460,7 @@ def rename_by_app_cli(path):
     app = _sanitize(info.app_name or info.package or stem_src)
     ver = _sanitize(info.version_name or "")
     stem = (app + "_" + ver) if ver else app
-    target = os.path.join(os.path.dirname(src), stem + ".apk")
+    target = os.path.join(os.path.dirname(src), stem + _rename_ext(src))
     if os.path.normcase(os.path.abspath(target)) == os.path.normcase(src):
         return True, "文件名已经是目标名称，无需修改"
     dst = _unique(target, exclude=src)
@@ -2615,13 +2739,73 @@ def crack_label(sc, long=False):
     return "签名证书不一致 · 疑似重签名/破解版" if long else "疑似破解版 · 重签名"
 
 
+def _set_dpi_aware():
+    """告诉 Windows: 本进程自己按真实 DPI 出图, 别再整张位图拉伸。
+
+    不声明感知时, 125%/150% 缩放下 Tk 仍按 96 DPI 画, 系统把窗口放大 -> 字体和
+    图标边缘发虚。三级降级覆盖 Win10 1703+ / Win8.1+ / Vista+。"""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        try:
+            # PER_MONITOR_AWARE_V2 = -4
+            if ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+                return
+        except Exception:
+            pass
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(2)      # PROCESS_PER_MONITOR_DPI_AWARE
+            return
+        except Exception:
+            pass
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+_UI_SCALE = None
+
+
+def _ui_scale(root=None):
+    """界面尺寸倍率: 跟随系统 DPI; 可用 APKSEE_UI_SCALE 覆盖(截图/调试用)。"""
+    global _UI_SCALE
+    if _UI_SCALE is not None:
+        return _UI_SCALE
+    s = 1.0
+    try:
+        env = os.environ.get("APKSEE_UI_SCALE", "").strip()
+        if env:
+            s = float(env)
+    except ValueError:
+        s = 1.0
+    if s == 1.0 and root is not None:
+        try:
+            s = root.winfo_fpixels("1i") / 96.0
+        except Exception:
+            s = 1.0
+    _UI_SCALE = max(1.0, min(2.5, s))
+    return _UI_SCALE
+
+
 class ApkViewer(tk.Tk):
     def __init__(self, path=None, theme=None):
         apply_theme(theme or _initial_theme())
         super().__init__()
         self.withdraw()                 # 先别显示, 等算好居中位置再 deiconify, 否则会先在左上角闪一下
+        try:
+            # 进程已声明 DPI 感知, 这里再按真实 DPI 校正一次 Tk 的缩放基准
+            _px = self.winfo_fpixels("1i")
+            if _px > 0:
+                self.tk.call("tk", "scaling", _px / 72.0)
+        except Exception:
+            pass
+        self._s = _ui_scale(self)
         self.title(APP_TITLE)
-        self.geometry("670x650")
+        self.geometry("%dx%d" % (int(670 * self._s), int(650 * self._s)))
         self.configure(bg=BG)
         self._applied_theme = globals().get("CUR_THEME", "light")
         # 语言偏好: 必须在建控件之前定好, 建完统一重译一遍(不重建控件)
@@ -2668,15 +2852,20 @@ class ApkViewer(tk.Tk):
         self.update_idletasks()
 
     def _fit_width(self):
-        """默认窗口 670x650 (含标题栏); 最小宽度按按钮行收紧。"""
+        """默认窗口 670x650 (含标题栏); 最小宽度按按钮行收紧。
+
+        所有尺寸乘 _s(系统 DPI 倍率): 不乘的话 150% 下按钮变高变长、窗口还是
+        670 宽, 按钮会被挤到看不见。"""
         self.update_idletasks()
+        S = getattr(self, "_s", 1.0)
         need = 0
         for b in (self.btn_open, self.btn_copy, self.btn_icon, self.btn_fixext,
                   self.btn_rename, self.btn_custom, self.btn_settings, self.btn_report):
             need += b.winfo_reqwidth()
-        need += 8 * 7 + 14 * 2 + 30   # 按钮间隙 + 左右 padx + 余量
-        self.minsize(need, 430)
-        _center(self, max(670, need), 650)
+        need += int((8 * 7 + 14 * 2 + 30) * S)   # 按钮间隙 + 左右 padx + 余量
+        self.minsize(need, int(430 * S))
+        h = min(int(650 * S), self.winfo_screenheight() - 80)   # 小屏 + 高缩放别顶出屏幕
+        _center(self, max(int(670 * S), need), h)
 
     # ---- 基础 ----
     _AUMID = "ApkSee.ApkInfoViewer.v2"
@@ -2795,8 +2984,8 @@ class ApkViewer(tk.Tk):
         self.hero = RCard(self, radius=14, pad=12)
         self.hero.pack(fill="x", padx=14, pady=(0, 8))
         hero = self.hero.inner
-        self.icon_canvas = tk.Canvas(hero, width=72, height=72, bg=CARD,
-                                     highlightthickness=0)
+        self.icon_canvas = tk.Canvas(hero, width=int(72 * self._s), height=int(72 * self._s),
+                                     bg=CARD, highlightthickness=0)
         self.icon_canvas.grid(row=0, column=0, rowspan=3, padx=(2, 14), pady=2)
         self.title_lbl = tk.Label(hero, text="未选择文件", bg=CARD, fg=TEXT,
                                   anchor="w", font=(FONT, 16, "bold"))
@@ -3113,6 +3302,8 @@ class ApkViewer(tk.Tk):
                                     if str(_pref_get("FollowSystem", "1")) != "0" else 0),
                 "assoc": tk.StringVar(master=dlg,
                                       value=str(_pref_get("AssocMode", ASSOC_WITH_NUM))),
+                "assoc_bundle": tk.BooleanVar(master=dlg,
+                                              value=_pref_on("AssocBundle")),
                 "dark": tk.StringVar(master=dlg,
                                     value=_theme_label(_theme_for_mode("dark"))),
                 "light": tk.StringVar(master=dlg,
@@ -3354,6 +3545,10 @@ class ApkViewer(tk.Tk):
                     w.configure(state="disabled")
                 except Exception:
                     pass
+            try:
+                dlg._assoc_bundle_cb.configure(state="disabled")
+            except Exception:
+                pass
             if getattr(dlg, "_assoc_note", None) is not None:
                 try:
                     dlg._assoc_note.configure(text="正在更新文件关联，请稍候…", fg=ACCENT)
@@ -3371,6 +3566,12 @@ class ApkViewer(tk.Tk):
                         w.configure(state="normal")
                     except Exception:
                         pass
+                try:
+                    # 不关联时容器格式自然也不接管, 勾选框置灰避免误解
+                    dlg._assoc_bundle_cb.configure(
+                        state="disabled" if sv["assoc"].get() == ASSOC_NONE else "normal")
+                except Exception:
+                    pass
                 if getattr(dlg, "_assoc_note", None) is not None:
                     try:
                         dlg._assoc_note.configure(
@@ -3436,8 +3637,8 @@ class ApkViewer(tk.Tk):
         box = tk.Frame(sec1, bg=BG)
         box.pack(fill="x", padx=10, pady=(0, 8))
         hsb = ttk.Scrollbar(box, orient="horizontal", style="DarkS.Horizontal.TScrollbar")
-        cv = tk.Canvas(box, bg=BG, highlightthickness=0, width=496, height=120,
-                       xscrollcommand=hsb.set)
+        cv = tk.Canvas(box, bg=BG, highlightthickness=0, width=int(496 * self._s),
+                       height=int(120 * self._s), xscrollcommand=hsb.set)
         hsb.config(command=cv.xview)
         cv.pack(side="top", fill="x", expand=True)
         hsb.pack(side="bottom", fill="x")
@@ -3507,6 +3708,21 @@ class ApkViewer(tk.Tk):
                                 activeforeground=TEXT, font=(FONT, 9), anchor="w")
             rb.pack(fill="x", padx=10, pady=rb_pad)
             dlg._assoc_radios.append(rb)
+
+        def on_bundle_toggle():
+            """容器格式的接管开关: 先落偏好, 再走和单选一样的那套写入+回读。"""
+            _pref_set("AssocBundle", "1" if sv["assoc_bundle"].get() else "0")
+            on_assoc()
+
+        bundle_cb = tk.Checkbutton(
+            sec3, text="同时接管 .xapk / .apks / .apkm（双击查看、右键改名）",
+            variable=sv["assoc_bundle"], command=on_bundle_toggle,
+            bg=BG, fg=TEXT, selectcolor=FIELD, activebackground=BG,
+            activeforeground=TEXT, font=(FONT, 9), anchor="w")
+        bundle_cb.pack(fill="x", padx=28, pady=(2, 4))
+        if sv["assoc"].get() == ASSOC_NONE:
+            bundle_cb.configure(state="disabled")
+        dlg._assoc_bundle_cb = bundle_cb
         note = ("说明：Windows 双击只看最后一段扩展名，x.apk.1 实际上走的是 .1。\n"
                 "不关联：清掉本程序对 .apk / .0~.9 的接管。本机还有别的 .apk 程序就还原给它，\n"
                 "        没有就让 Windows 双击时问你用哪个程序。\n"
@@ -3547,7 +3763,7 @@ class ApkViewer(tk.Tk):
         """
         dlg.update_idletasks()
         h = min(dlg.winfo_reqheight(), dlg.winfo_screenheight() - 80)
-        w = max(520, dlg.winfo_reqwidth() + 4)
+        w = max(int(520 * self._s), dlg.winfo_reqwidth() + 4)
         w = min(w, dlg.winfo_screenwidth() - 40)
         dlg.geometry("%dx%d" % (w, h))
         dlg.update_idletasks()
@@ -4004,6 +4220,21 @@ class ApkViewer(tk.Tk):
             ("文件 MD5", getattr(i, "md5", "") or "-", True),
             ("文件 SHA-1", getattr(i, "sha1", "") or "-", True),
         ]
+        if getattr(i, "container_kind", ""):
+            # 容器包: 分包明细放在版本号后面, 结构和单 APK 的信息区分开
+            extra = [("打包格式", i.container_kind, False),
+                     ("主包", getattr(i, "inner_apk", "") or "-", True)]
+            _splits = list(getattr(i, "splits", []) or [])
+            if _splits:
+                extra.append(("分包", "\n".join(split_line(s) for s in _splits), True))
+            else:
+                extra.append(("分包", "—", False))
+            _obb = list(getattr(i, "obb", []) or [])
+            if _obb:
+                extra.append(("OBB 数据包",
+                              "\n".join("%s (%s)" % (o.get("name", ""), human_size(o.get("size", 0)))
+                                        for o in _obb), True))
+            rows[5:5] = extra
         self._grid_rows(self.info_grid, rows)
         # 惰性: 权限/签名/查壳页只在切到该标签时才建控件 (大幅减少首屏 Tcl 往返)
         self._page_ready = {0: True}
@@ -4015,6 +4246,7 @@ class ApkViewer(tk.Tk):
         self._enable_actions(
             can_icon=bool(i.icon_bytes),
             can_fix=(self.current_path is not None
+                     and _rename_ext(self.current_path) == ".apk"
                      and _strip_renamed_suffix(self.current_path) != self.current_path
                      and not _q),
             # quick 阶段没有资源表, app_name 会退化成包名, 此时重命名会得到 "包名_版本.apk"
@@ -4115,14 +4347,16 @@ class ApkViewer(tk.Tk):
         self.icon_canvas.delete("all")
         # 不画底色底板: 透明区域直接露出主题卡片色, 避免出现一圈黑底。
         b = i.icon_bytes
+        _s = getattr(self, "_s", 1.0)
         if not b:
-            self.icon_canvas.create_text(36, 36, text="APK", fill=MUTED, font=(FONT, 11, "bold"))
+            self.icon_canvas.create_text(int(36 * _s), int(36 * _s), text="APK", fill=MUTED,
+                                         font=(FONT, 11, "bold"))
             return
         img = None
         if HAVE_PIL:
             try:
                 pil = Image.open(io.BytesIO(b)).convert("RGBA")
-                pil.thumbnail((60, 60))
+                pil.thumbnail((int(60 * _s), int(60 * _s)))
                 w, h = pil.size
                 r = max(4, int(min(w, h) * 0.18))
                 mask = Image.new("L", (w, h), 0)
@@ -4275,7 +4509,7 @@ class ApkViewer(tk.Tk):
         self._toast("拖进来的不是文件", kind="warn")
 
     def on_open(self):
-        p = filedialog.askopenfilename(title="选择 APK 文件 (支持 .apk / .apk.1 / .apk(3).1 等格式)",
+        p = filedialog.askopenfilename(title="选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)",
                                        filetypes=FILETYPES)
         if p:
             self.load(p)
@@ -4379,6 +4613,9 @@ class ApkViewer(tk.Tk):
         src = self.current_path
         if not src:
             return
+        if _rename_ext(src) != ".apk":
+            self._toast("容器包本身已是标准格式，无需改回")
+            return
         dst = _strip_renamed_suffix(src)
         if dst == src:
             self._toast("文件扩展名已经是 .apk，无需修改", kind="warn")
@@ -4394,7 +4631,7 @@ class ApkViewer(tk.Tk):
         app = _sanitize(i.app_name or i.package or os.path.splitext(os.path.basename(src))[0])
         ver = _sanitize(i.version_name or "")
         stem = f"{app}_{ver}" if ver else app
-        target = os.path.join(os.path.dirname(src), stem + ".apk")
+        target = os.path.join(os.path.dirname(src), stem + _rename_ext(src))
         if os.path.abspath(target) == os.path.abspath(src):
             self._toast("文件名已经是目标名称，无需修改", kind="warn")
             return
@@ -4419,12 +4656,15 @@ class ApkViewer(tk.Tk):
         if name is None:
             return
         name = _sanitize(name)
+        ext = _rename_ext(src)
         if name.lower().endswith(".apk"):
             name = name[:-4].strip()
+        elif name.lower().endswith(ext):
+            name = name[:-len(ext)].strip()
         if not name:
             self._toast("名称为空, 已取消", kind="warn")
             return
-        target = os.path.join(os.path.dirname(src), name + ".apk")
+        target = os.path.join(os.path.dirname(src), name + ext)
         if os.path.abspath(target) == os.path.abspath(src):
             self._toast("文件名已经是该名称，无需修改", kind="warn")
             return
@@ -4529,6 +4769,10 @@ _AUMID       = "ApkSee.ApkInfoViewer.v2"
 _EXTS_APK    = [".apk"]
 _EXTS_NUM    = [".%d" % i for i in range(0, 10)]   # 含 .0, 用户给的 apk.0
 _EXTS        = _EXTS_APK + _EXTS_NUM
+# 容器格式(xapk/apks/apkm)自己一个 ProgID: 双击直接看, 右键改名保留原扩展名
+PROGID_BUNDLE = "ApkSee.bundle"
+_EXTS_BUNDLE  = [".xapk", ".apks", ".apkm"]
+_ALL_EXTS     = _EXTS + _EXTS_BUNDLE
 _SETTINGS    = r"Software\ApkSee"
 _BACKUPKEY   = r"Software\ApkSee\backup"
 _PORTABLE_BACKUPKEY = r"Software\ApkSeePortableBackup"
@@ -4594,8 +4838,14 @@ def _looks_like_apk(path):
         return False
 
 
+def _bundle_like_name(path):
+    """文件名是否是容器格式(含 app.xapk.1 这类被改过名的)。"""
+    stem = _strip_apk_tail(os.path.basename(path or "")).lower()
+    return any(stem.endswith(ext) for ext in CONTAINER_EXTS)
+
+
 def _is_dispatchable_apk(path):
-    return _apk_like_name(path) and _looks_like_apk(path)
+    return (_apk_like_name(path) or _bundle_like_name(path)) and _looks_like_apk(path)
 
 
 def _partition_dir(dst):
@@ -5435,12 +5685,12 @@ def _purge_explorer_ext(ext, drop_userchoice=True):
     base = _EXPLORER + r"\FileExts" + "\\" + ext
     if not _reg_key_exists(base):
         return
-    for pid in (PROGID, PROGID_DISPATCH):
+    for pid in (PROGID, PROGID_DISPATCH, PROGID_BUNDLE):
         _reg_del_value(base + r"\OpenWithProgids", pid)
     _purge_openwithlist(base)
     if drop_userchoice:
         uc = base + r"\UserChoice"
-        if _reg_get(uc, "ProgID") in (PROGID, PROGID_DISPATCH):
+        if _reg_get(uc, "ProgID") in (PROGID, PROGID_DISPATCH, PROGID_BUNDLE):
             _reg_del_tree(uc)
     _reg_prune_empty(base + r"\OpenWithProgids")
     _reg_prune_empty(base + r"\OpenWithList")
@@ -5466,16 +5716,17 @@ def _restore_exts(backup_key, exts):
     for ext in exts:
         sub = r"%s\%s" % (classes, ext)
         cur = _reg_get(sub)
+        ours = (PROGID, PROGID_DISPATCH, PROGID_BUNDLE)
         has_our_open = any(_reg_get(sub + r"\OpenWithProgids", pid) is not None
-                           for pid in (PROGID, PROGID_DISPATCH))
-        if cur not in (PROGID, PROGID_DISPATCH) and not has_our_open:
+                           for pid in ours)
+        if cur not in ours and not has_our_open:
             # 默认值已经不是我们的, 但可能还留着早期版本写的空 OpenWithProgids
             # (regedit 里".1"依然存在 => 看着像没生效), 照样剪掉再说。
             _reg_prune_empty(sub + r"\OpenWithProgids")
             _reg_prune_empty(sub)
             continue
         bak = _reg_get(backup_key, ext.lstrip("."))
-        if not bak or bak.lower() in (PROGID.lower(), PROGID_DISPATCH.lower()) or \
+        if not bak or bak.lower() in tuple(p.lower() for p in ours) or \
                 not _progid_alive(bak):
             # 备份没有/不可用就找回本机原来的默认程序, 免得"取消关联"后没有默认程序,
             # .apk 图标变成白纸, 双击还得自己挑。
@@ -5499,13 +5750,14 @@ def _restore_exts(backup_key, exts):
 
 
 def _remove_assoc(backup_key):
-    """不关联任何格式: 删掉本程序 ProgID, 并把 .apk / .0~.9 全部还原回原默认程序。"""
+    """不关联任何格式: 删掉本程序 ProgID, 并把 .apk / .0~.9 / 容器格式全部还原。"""
     classes = r"Software\Classes"
     _reg_del_tree(r"%s\%s" % (classes, PROGID))
     _reg_del_tree(r"%s\%s" % (classes, PROGID_DISPATCH))
-    _restore_exts(backup_key, _EXTS)
+    _reg_del_tree(r"%s\%s" % (classes, PROGID_BUNDLE))
+    _restore_exts(backup_key, _ALL_EXTS)
     _purge_assoc_toasts()
-    for ext in _EXTS:
+    for ext in _ALL_EXTS:
         _purge_explorer_ext(ext)
 
 
@@ -5577,6 +5829,38 @@ def _write_assoc(dst, portable=False, mode=None):
         for ext in _EXTS_NUM:
             _reg_del_value(_EXPLORER + r"\FileExts" + "\\" + ext + r"\OpenWithProgids",
                            PROGID)
+    # 容器格式: 双击直接打开查看器, 右键改名保留原扩展名(改成 .apk 就打不开了)。
+    # 单独一个复选项控制, 默认开; 关掉时把这三个扩展名还原给原来的程序。
+    bundle_on = _pref_on("AssocBundle")
+    if bundle_on:
+        for pid in (PROGID_BUNDLE,):
+            _reg_set(r"%s\%s" % (classes, pid), "", APP_NAME)
+            _reg_set(r"%s\%s\DefaultIcon" % (classes, pid), "", icon)
+        _reg_set(r"%s\%s\shell\open" % (classes, PROGID_BUNDLE), "", _MENU_NAME)
+        _reg_set(r"%s\%s\shell\open\command" % (classes, PROGID_BUNDLE), "", open_cmd)
+        _reg_set(r"%s\%s\shell\RenameApp" % (classes, PROGID_BUNDLE), "", _MENU_RENAME)
+        _reg_set(r"%s\%s\shell\RenameApp\command" % (classes, PROGID_BUNDLE), "",
+                 '"%s" --rename "%%1"' % app_exe)
+        for ext in _EXTS_BUNDLE:
+            sub = r"%s\%s" % (classes, ext)
+            cur = _reg_get(sub)
+            if cur and cur not in (PROGID_BUNDLE,):                 # 覆盖前记下原来的默认程序
+                name = ext.lstrip(".")
+                if _reg_get(backup_key, name) is None:
+                    _reg_set(backup_key, name, cur)
+            _reg_set(sub, "", PROGID_BUNDLE)
+            _reg_set(sub + r"\DefaultIcon", "", icon)
+            _reg_set(sub + r"\OpenWithProgids", PROGID_BUNDLE, "")
+        for ext in _EXTS_BUNDLE:
+            uc = _EXPLORER + r"\FileExts" + "\\" + ext + r"\UserChoice"
+            pid_uc = _reg_get(uc, "ProgID") or ""
+            if pid_uc.lower() != PROGID_BUNDLE.lower():
+                _reg_del_tree(uc)
+    else:
+        _reg_del_tree(r"%s\%s" % (classes, PROGID_BUNDLE))
+        _restore_exts(backup_key, _EXTS_BUNDLE)
+        for ext in _EXTS_BUNDLE:
+            _purge_explorer_ext(ext)
     for i in range(0, 10):                                         # 早期版本留下的双扩展名键
         _reg_del_tree(r"%s\.apk.%d" % (classes, i))
     if portable:
@@ -5630,6 +5914,9 @@ def _assoc_status(mode):
         v = cur(".apk")
         if v.lower() in own:
             return False, "关联没有清掉，.apk 仍然指向本程序"
+        left = [e for e in _EXTS_BUNDLE if cur(e).lower() == PROGID_BUNDLE.lower()]
+        if left:
+            return False, "关联没有清掉，%s 仍然指向本程序" % ", ".join(left)
         if v:
             return True, "已取消关联，.apk 恢复为「%s」" % _progid_label(v)
         return True, "已取消关联；本机没有其它已安装的 .apk 程序，双击时由 Windows 选程序"
@@ -5641,6 +5928,10 @@ def _assoc_status(mode):
                if cur(e).lower() not in (PROGID_DISPATCH.lower(),)]
         if bad:
             return False, "写入后 %s 没有指向智能分发器" % ", ".join(bad[:3])
+        if _pref_on("AssocBundle"):
+            bad = [e for e in _EXTS_BUNDLE if cur(e).lower() != PROGID_BUNDLE.lower()]
+            if bad:
+                return False, "写入后 %s 的默认程序不是本程序" % ", ".join(bad)
         return True, "已关联 .apk 和 .1（.1 走智能分发器）"
 
     if cur(".apk").lower() != PROGID.lower():
@@ -5649,6 +5940,10 @@ def _assoc_status(mode):
     if uc and uc.lower() not in own:
         # 别的程序在 FileExts 里写着"用户就是选它", Windows 会优先用它
         return False, "Windows 的「默认应用」里还记着另一个程序「%s」" % _progid_label(uc)
+    if _pref_on("AssocBundle"):
+        bad = [e for e in _EXTS_BUNDLE if cur(e).lower() != PROGID_BUNDLE.lower()]
+        if bad:
+            return False, "写入后 %s 的默认程序不是本程序" % ", ".join(bad)
     return True, "已关联 .apk（不碰 .1 等其它扩展名）"
 
 
@@ -5868,9 +6163,9 @@ def _uninstall_registry(portable=False, keep_settings=False):
     """
     classes = r"Software\Classes"
     backup_key = _PORTABLE_BACKUPKEY if portable else _BACKUPKEY
-    for pid in (PROGID, PROGID_DISPATCH):
+    for pid in (PROGID, PROGID_DISPATCH, PROGID_BUNDLE):
         _reg_del_tree(r"%s\%s" % (classes, pid))
-    for ext in _EXTS:
+    for ext in _ALL_EXTS:
         sub = r"%s\%s" % (classes, ext)
         if not _reg_key_exists(sub):
             continue
@@ -5888,14 +6183,14 @@ def _uninstall_registry(portable=False, keep_settings=False):
                 _reg_set(sub, "", "")
             else:
                 _reg_del_value(sub, "")
-        for pid in (PROGID, PROGID_DISPATCH):
+        for pid in (PROGID, PROGID_DISPATCH, PROGID_BUNDLE):
             _reg_del_value(sub + r"\OpenWithProgids", pid)
         if (_reg_get(sub + r"\DefaultIcon") or "").lower().find("apk-info-viewer") >= 0:
             _reg_del_tree(sub + r"\DefaultIcon")
         _reg_prune_empty(sub + r"\OpenWithProgids")
         _reg_prune_empty(sub)
     _purge_assoc_toasts()
-    for ext in _EXTS:
+    for ext in _ALL_EXTS:
         _purge_explorer_ext(ext)
     if portable:
         _refresh_shell()
@@ -6456,11 +6751,14 @@ def _arg_value(argv, key):
 
 
 def main():
+    _set_dpi_aware()
     ApkViewer().mainloop()
 
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()
+    # 必须在创建任何 Tk 窗口之前声明 DPI 感知, 否则整张窗口会被系统拉伸、字发虚
+    _set_dpi_aware()
     argv = sys.argv[1:]
     flags = [a for a in argv if a.startswith("-")]
     pos = [a for a in argv if not a.startswith("-")]

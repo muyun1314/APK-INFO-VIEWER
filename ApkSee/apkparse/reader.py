@@ -1,5 +1,5 @@
 from __future__ import annotations
-import base64, hashlib, io, os, re, zipfile
+import base64, hashlib, io, json, os, re, zipfile
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 from . import packer
@@ -13,12 +13,55 @@ try:                                # 矢量图标渲染(可选, 缺 Pillow 时�
 except Exception:
     _render_vector_icon=None; _vector_icon_source=None
 SIGNING_MAGIC=b"APK Sig Block 42"   # 规范固定 16 字节, 紧贴中央目录之前
+# 容器格式: 外面是一层 ZIP, 里面再装 base.apk / split APK / OBB
+CONTAINER_KINDS={".xapk":"XAPK", ".apks":"APKS", ".apkm":"APKM"}
+_DENSITY_DP={"ldpi":120, "mdpi":160, "tvdpi":213, "hdpi":240, "xhdpi":320,
+             "xxhdpi":480, "xxxhdpi":640}
+_ABI_TOKENS={"arm64_v8a":"arm64-v8a", "arm64-v8a":"arm64-v8a",
+             "armeabi_v7a":"armeabi-v7a", "armeabi-v7a":"armeabi-v7a",
+             "armeabi":"armeabi", "x86":"x86", "x86_64":"x86_64",
+             "mips":"mips", "mips64":"mips64"}
 def human_size(n):
     x=float(n)
     for u in ("B","KB","MB","GB"):
         if x<1024 or u=="GB": return f"{x:.0f} {u}" if u=="B" else f"{x:.2f} {u}"
         x/=1024
     return f"{n} B"
+def _split_dims(text):
+    """从 split 名 / android:split 值里认出 ABI、语言、密度。
+
+    形如 config.arm64_v8a / config.zh / config.zh.rCN / config.xxhdpi。"""
+    abi=lang=den=""
+    low=(text or "").lower()
+    # ABI 名里本身带下划线/连字符(arm64_v8a), 按整段匹配, 长的优先, 免得
+    # 先把 x86_64 认成 x86。
+    for tok in sorted(_ABI_TOKENS,key=len,reverse=True):
+        key=tok.replace("-","_")
+        if re.search(r"(^|[._-])"+re.escape(key)+r"($|[._-])",low):
+            abi=_ABI_TOKENS[tok]; break
+    for tok in re.split(r"[.\-_]",text or ""):
+        low=tok.lower()
+        if low in _DENSITY_DP:
+            den=low
+        elif re.fullmatch(r"[a-z]{2,3}",tok) and tok not in ("and","for"):
+            if not lang: lang=tok
+        elif re.fullmatch(r"r[A-Z]{2}",tok) and lang:
+            lang=lang+"-"+tok[1:]
+    return abi,lang,den
+def split_line(s):
+    """一行描述一个分包: 名字 + 明确的 ABI/语言/密度/类型。
+
+    这里刻意只用中性词(config / feature / standalone): 界面有 16 种语言,
+    中文写死会混进英文界面; ABI/密度本来就是英文术语, 各语言都这么叫。"""
+    attrs=[]
+    if s.get("kind"):attrs.append(s["kind"])
+    if s.get("abi"):attrs.append("ABI "+s["abi"])
+    if s.get("lang"):attrs.append(s["lang"])
+    if s.get("density"):
+        d=s["density"]; dp=_DENSITY_DP.get(d)
+        attrs.append("%s%s"%(d, " (%ddpi)"%dp if dp else ""))
+    if s.get("required") is True:attrs.append("required")
+    return "%s%s"%(s.get("name",""), ("  ["+", ".join(attrs)+"]") if attrs else "")
 def _attr(el,name,ns=ANDROID_NS):
     for a in el.attrs:
         if a.name==name and a.ns==ns: return a
@@ -43,6 +86,11 @@ class ApkInfo:
     supports_screens:str=""; locale_list:str=""
     app_names_all:List[list]=field(default_factory=list)
     phase:str="full"
+    # 容器格式(xapk/apks/apkm)专用; 普通 apk 全为空
+    container_kind:str=""
+    inner_apk:str=""
+    splits:List[dict]=field(default_factory=list)
+    obb:List[dict]=field(default_factory=list)
     def signatures_summary(self):
         p=[]
         if self.sign_v1:p.append("v1 (JAR)")
@@ -62,6 +110,17 @@ class ApkInfo:
                 L.append(f"应用名称(默认): {self.app_name_default}")
         L.append(f"包名          : {self.package}"); L.append(f"版本名        : {self.version_name}")
         L.append(f"版本号        : {self.version_code}")
+        if self.container_kind:
+            L.append(f"打包格式      : {self.container_kind}")
+            if self.inner_apk:L.append(f"主包          : {self.inner_apk}")
+            if self.splits:
+                L.append(f"分包 ({len(self.splits)}):")
+                for s in self.splits:L.append("  - " + split_line(s))
+            else:
+                L.append("分包          : 无 (单 APK 容器)")
+            if self.obb:
+                L.append(f"OBB 数据包 ({len(self.obb)}):")
+                for o in self.obb:L.append(f"  - {o.get('name','')} ({human_size(o.get('size',0))})")
         L.append(f"minSdkVersion : {self.min_sdk if self.min_sdk is not None else '-'}")
         L.append(f"targetSdk     : {self.target_sdk if self.target_sdk is not None else '-'}")
         if self.max_sdk is not None:L.append(f"maxSdkVersion : {self.max_sdk}")
@@ -116,6 +175,8 @@ class ApkInfo:
         "packers":self.packers,"fake_packers":self.fake_packers,"packer_hint":self.packer_hint,
         "supports_screens":self.supports_screens,"locale_list":self.locale_list,
         "app_names_all":self.app_names_all,
+        "container_kind":self.container_kind,"inner_apk":self.inner_apk,
+        "splits":self.splits,"obb":self.obb,
         "certificate":{k:v for k,v in self.cert.items() if k!="cert_der"},"error":self.error}
         if include_icon_base64 and self.icon_bytes: d["icon_base64"]=base64.b64encode(self.icon_bytes).decode("ascii")
         return d
@@ -143,9 +204,144 @@ class ApkReader:
         except (OSError,zipfile.BadZipFile):
             info.error="文件不是有效的 APK (非 ZIP 容器)"; return info
         try:
+            names=zf.namelist()
+            kind=_container_kind(self.path,names)
+            if kind:
+                return self._read_bundle(info,zf,names,full,kind)
+            return self._parse_zip(info,zf,names,full)
+        finally:
+            zf.close()
+    def _read_bundle(self,info,zf,names,full,kind):
+        """xapk / apks / apkm: 外层是 ZIP, 真正的包在里面。
+
+        两种布局都要认: xapk / apkm 是根目录平铺(base.apk + split_config.*.apk);
+        bundletool 的 .apks 分 splits/(base-master.apk) 与 standalones/ 两个子目录。
+        主包解析失败就换下一个内层 APK 重试 —— 用户不该被赶去手动解包。"""
+        inner=[n for n in names if n.lower().endswith(".apk") and not n.endswith("/")]
+        obb=[]
+        for n in names:
+            if n.lower().endswith(".obb") and not n.endswith("/"):
+                try: sz=zf.getinfo(n).file_size
+                except Exception: sz=0
+                obb.append({"name":n,"size":sz})
+        if not inner:
+            info.error="容器里没有找到任何 APK"; return info
+        order=self._bundle_order(zf,names,inner)
+        last=None
+        for cand in order:
+            try: blob=zf.read(cand)
+            except Exception: continue
+            try: izf=zipfile.ZipFile(io.BytesIO(blob))
+            except Exception: continue
+            try:
+                inames=izf.namelist()
+                if "AndroidManifest.xml" not in inames: continue
+                sub=ApkInfo(path=self.path); sub.phase=info.phase
+                res=self._parse_zip(sub,izf,inames,full,sig_blob=blob)
+                if getattr(res,"error",""):
+                    last=res; continue
+                res.container_kind=kind
+                res.inner_apk=cand
+                res.obb=obb
+                res.splits=self._split_meta(zf,inner,cand,parse=full)
+                # base 里没有本地库时, ABI 由各 split 提供; 合并后徽章行才不会写"通用"
+                if res.splits:
+                    got=[s["abi"] for s in res.splits if s.get("abi")]
+                    if got:
+                        merged=list(res.architectures or [])
+                        for a in got:
+                            if a not in merged: merged.append(a)
+                        res.architectures=merged
+                return res
+            finally:
+                izf.close()
+        if last is not None:
+            last.container_kind=kind; last.inner_apk=order[0] if order else ""
+            last.obb=obb; last.splits=self._split_meta(zf,inner,last.inner_apk,parse=False)
+            return last
+        info.error="容器里没有可解析的 APK (内层文件损坏或缺少清单)"; return info
+    @staticmethod
+    def _bundle_order(zf,names,inner):
+        """选主包的优先级; 越靠前越可能是 base。"""
+        cands=[]
+        def add(p):
+            if p and p in inner and p not in cands: cands.append(p)
+        add("base.apk"); add("splits/base-master.apk"); add("base-master.apk")
+        for n in inner:
+            if n.count("/")<=1 and n.lower().rsplit("/",1)[-1]=="base.apk": add(n)
+        # xapk / apkm 的 manifest.json 里通常写着哪个文件是 base
+        try:
+            raw=zf.read("manifest.json")
+            data=json.loads(raw.decode("utf-8","replace"))
+            for k in ("split_apks","apks","files"):
+                for it in (data.get(k) or []) if isinstance(data,dict) else []:
+                    if isinstance(it,dict):
+                        fid=str(it.get("id") or it.get("split") or "")
+                        fn=str(it.get("file") or it.get("name") or "")
+                        if fid in ("base","") and fn:
+                            add(fn)
+                            for n in inner:
+                                if n.rsplit("/",1)[-1]==fn: add(n)
+        except Exception:
+            pass
+        for n in inner:
+            if n.lower().endswith("base.apk") or "/base-" in n.lower(): add(n)
+        for n in inner:
+            if n.count("/")<=1: add(n)
+        for n in sorted(inner,key=lambda x:(-zf.getinfo(x).file_size,x)):
+            add(n)
+        return cands
+    @staticmethod
+    def _split_meta(zf,inner,base,parse=False):
+        """分包清单: 先用名字识别维度, 完整解析时再读每个 split 的清单校正。"""
+        out=[]
+        parsed=0
+        for n in inner:
+            if n==base: continue
+            short=n.rsplit("/",1)[-1]
+            stem=short[:-4] if short.lower().endswith(".apk") else short
+            d={"name":n,"size":0,"kind":"","abi":"","lang":"","density":"","required":None,"split":""}
+            try: d["size"]=zf.getinfo(n).file_size
+            except Exception: pass
+            abi,lang,den=_split_dims(stem)
+            d["abi"],d["lang"],d["density"]=abi,lang,den
+            if short.lower().startswith("standalone"): d["kind"]="standalone"
+            elif short.lower().startswith("feature"): d["kind"]="feature"
+            # 只读清单, 但 ZIP 不支持随机读, 只能把整个条目读进来。给个上限:
+            # 超过 64MB 的 split 基本是大资源包, 按文件名判断已经够用, 别为它吃内存。
+            if parse and (d["size"] or 0) <= 64*1024*1024 and parsed < 80:
+                parsed+=1
+                try:
+                    blob=zf.read(n)
+                    with zipfile.ZipFile(io.BytesIO(blob)) as iz:
+                        doc=parse_axml(iz.read("AndroidManifest.xml"))
+                    root=doc.root
+                    sp=_attr(root,"split")
+                    if sp is not None:
+                        val=sp.as_string() or sp.raw_value or ""
+                        d["split"]=val
+                        a2,l2,d2=_split_dims(val)
+                        d["abi"]=a2 or d["abi"]; d["lang"]=l2 or d["lang"]; d["density"]=d2 or d["density"]
+                    fs=_attr(root,"isFeatureSplit")
+                    if fs is not None and fs.data: d["kind"]="feature"
+                    elif not d["kind"]: d["kind"]="config"
+                    cfg=_attr(root,"configForSplit")
+                    if cfg is not None and (cfg.as_string() or cfg.raw_value):
+                        d["for"]=cfg.as_string() or cfg.raw_value
+                    app=_attr(root,"application")
+                    if app is not None:
+                        rq=_attr(app,"isSplitRequired")
+                        if rq is not None: d["required"]=bool(rq.data)
+                except Exception:
+                    d["kind"]=d["kind"] or "config"
+            else:
+                d["kind"]=d["kind"] or "config"
+            out.append(d)
+        return out
+    def _parse_zip(self,info,zf,names,full,sig_blob=None):
+        try:
             try: info.file_size=os.path.getsize(self.path)
             except OSError: info.file_size=0
-            names=zf.namelist()
             zmap=_zip_map(zf)
             man=self._first(zf,"AndroidManifest.xml")
             if man is None:
@@ -266,7 +462,7 @@ class ApkReader:
                     try: info.icon_bytes=zf.read(fb); info.icon_path=fb; info.icon_kind=_kind_of(fb,info.icon_bytes)
                     except Exception: pass
             if full:
-                self._read_signatures(info,self.path,names,zf)
+                self._read_signatures(info,self.path,names,zf,blob=sig_blob)
                 self._detect_packers(info,zf,names)
                 info.sdk_level_name=_sdk_level_name(info.target_sdk or info.min_sdk)
             return info
@@ -422,7 +618,7 @@ class ApkReader:
             return True
         return False
     @staticmethod
-    def _read_signatures(info,path,names,zf):
+    def _read_signatures(info,path,names,zf,blob=None):
         sig=[n for n in names if n.startswith("META-INF/") and n.upper().endswith((".RSA",".DSA",".EC"))]
         v1_certs=[]
         if sig:
@@ -437,10 +633,14 @@ class ApkReader:
                             p=parse_certificate(cder); p.pop("cert_der",None); info.cert=dict(p)
                         except Exception: pass
         found,blocks,scan_ok=_scan_signing_block_file(path)
+        if blob is not None:
+            # 容器包: 签名块在内层 APK 里, 不能拿外层 xapk 的字节去找
+            try: found,blocks,scan_ok=_scan_signing_block(blob,0,len(blob),cd_hint=getattr(zf,"start_dir",None))
+            except Exception: found,blocks,scan_ok=set(),{},False
         info.sign_v2=V2_BLOCK in found; info.sign_v3=V3_BLOCK in found
         info.sign_v31=V31_BLOCK in found
         # v4 签名不在签名块里: 它是与 APK 同目录的独立 .idsig 文件
-        info.sign_v4=_has_idsig(path)
+        info.sign_v4=_has_idsig(path) if blob is None else False
         # 收集 v2/v3(v3.1) 各渠道的签名人证书
         block_certs={}
         for pid,v3 in ((V2_BLOCK,False),(V3_BLOCK,True),(V31_BLOCK,True)):
@@ -495,6 +695,20 @@ def _zip_name(zmap,names,p):
     if p in names: return p
     if not zmap: return None
     return zmap.get(p.encode("utf-8", "replace"))
+
+
+def _container_kind(path,names):
+    """判断是不是 xapk / apks / apkm 这类外壳。
+
+    先看扩展名; 再兜底看结构: 根目录没有清单, 但里面装着 *.apk。"""
+    low=(path or "").lower()
+    for ext,kind in CONTAINER_KINDS.items():
+        if low.endswith(ext): return kind
+    if "AndroidManifest.xml" not in names:
+        for n in names:
+            if n.lower().endswith(".apk") and not n.endswith("/"):
+                return "ZIP"
+    return ""
 
 
 def _too_small_icon(raw):

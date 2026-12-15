@@ -97,8 +97,12 @@ class FakeWinReg(object):
             raise OSError(2, "value not found", name)
         return v[name][1], v[name][0]
 
-    def QueryValue(self, root, sub):
+    def QueryValue(self, root, sub=""):
+        # 真 winreg 的第一个参数既可以是 HKEY, 也可以是 OpenKey 拿到的句柄;
+        # 产品代码 _progid_command() 传的就是句柄, 这里要跟着支持。
         try:
+            if isinstance(root, _Key):
+                return self.QueryValueEx(root, sub or "")[0]
             return self.QueryValueEx(self._key(root, sub), "")[0]
         except OSError:
             return ""

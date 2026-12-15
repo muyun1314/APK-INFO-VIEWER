@@ -1,6 +1,30 @@
-APK INFO VIEWER 2.1.10
+APK INFO VIEWER 2.1.11
 
 变更:
+2.1.11
+- **支持 xapk / apks / apkm 容器**: 这三种外壳本质是 ZIP 里装着 base + 分包(+OBB),
+  以前直接当 APK 解析, 打开就报"缺少 AndroidManifest.xml"。现在先选主包
+  (base.apk / splits/base-master.apk / manifest.json 指的那个 / 第一个内层 APK),
+  读进内存再走原有解析; xapk / apkm 的根目录平铺和 bundletool 的 splits/、
+  standalones/ 两种布局都认。主包解析失败会自动换下一个内层 APK 重试, 不把用户
+  赶去手动解包。
+- **分包按清单解析**: 每个 split 读一遍自己的 AndroidManifest.xml, 给出类型
+  (config / feature / standalone)、ABI、语言、密度(带 dpi)、是否必需; 超过 64MB
+  的分包只按名字判断, 不为它吃内存。分包里的 ABI 会并入架构列表, 只带 arm64
+  的包不会再显示"通用"。
+- **信息页与报告**: 容器包多出"打包格式 / 主包 / 分包 / OBB 数据包"四行,
+  OBB 带大小; 导出的 txt / JSON 同步包含这些字段。
+- **改名保留容器扩展名**: 右键改名、按应用名命名、自定义命名都不会再把
+  xxx.xapk 改成 xxx.apk; "改回 .apk"对容器包直接禁用并给出说明。
+- **文件关联支持容器格式**: 新增 ApkSee.bundle, 接管 .xapk / .apks / .apkm 的
+  双击查看与右键改名; 设置页新增"同时接管"勾选框(默认开, 不关联时置灰)。
+  接管前记下原来的默认程序, 取消关联/卸载时还原; 卸载清单里也包含这三个扩展名。
+  智能分发器同时认得 app.xapk.1 这类改过名的容器。
+- **高分屏适配**: 启动前声明 PerMonitorV2 DPI 感知(逐级降级到 per-monitor /
+  DPIAware), 打包时把同样的声明写进 exe 清单, 不再由 Windows 拉伸整张窗口;
+  按真实 DPI 校正 tk scaling, 窗口/图标/设置页宽度按倍率放大, 125%~200% 下
+  字体清晰、按钮不被挤掉。
+
 2.1.10
 - **自适应图标整体小一圈、四周留白**: 逐图层一直按 108dp 画布整张输出, 但 Android
   启动器只显示中央 72dp 安全区并把它放大到整块图标 —— 所以我们画出来的图案比实机小

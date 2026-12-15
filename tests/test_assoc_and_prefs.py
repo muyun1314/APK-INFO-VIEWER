@@ -151,6 +151,40 @@ check(_get("Software\\Classes\\.0") == mod.PROGID_DISPATCH, ".0 回到分发器"
 check(("software\\classes\\" + mod.PROGID_DISPATCH.lower()) in REG.tree, "分发器 ProgID 重新登记")
 check(_get("Software\\Classes\\.apk") == mod.PROGID, ".apk 仍是主程序 ProgID")
 
+print("\n== 4b. 容器格式 .xapk / .apks / .apkm ==")
+# 造一个"别的程序占着这三个扩展名"的起点, 验证接管前的备份与还原
+OTHER = "Other.Bundle.App"
+for ext in mod._EXTS_BUNDLE:
+    sub = "Software\\Classes\\" + ext
+    REG.CreateKeyEx(REG.HKEY_CURRENT_USER, sub)
+    _set(sub, "", OTHER)
+_set("Software\\Classes\\" + OTHER + "\\shell\\open\\command", "",
+     '"C:\\Windows\\System32\\notepad.exe" "%1"')
+mod._pref_set("AssocBundle", "1")
+mod._write_assoc(tmp, portable=False, mode=mod.ASSOC_WITH_NUM)
+for ext in mod._EXTS_BUNDLE:
+    sub = "Software\\Classes\\" + ext
+    check(_get(sub) == mod.PROGID_BUNDLE, "%s 指向容器 ProgID (%s)" % (ext, _get(sub)))
+    check(_get(sub + "\\OpenWithProgids", mod.PROGID_BUNDLE) == "",
+          "%s 的打开方式里有本程序" % ext)
+check((_get("Software\\Classes\\" + mod.PROGID_BUNDLE + "\\shell\\open\\command") or "")
+      .find(mod.APP_EXE_NAME) >= 0, "双击打开命令指向本程序")
+check("--rename" in (_get("Software\\Classes\\" + mod.PROGID_BUNDLE
+                           + "\\shell\\RenameApp\\command") or ""),
+      "右键改名动词已登记")
+check(mod._assoc_status(mod.ASSOC_WITH_NUM)[0], "回读判定: 容器格式已生效")
+
+mod._pref_set("AssocBundle", "0")
+mod._write_assoc(tmp, portable=False, mode=mod.ASSOC_WITH_NUM)
+for ext in mod._EXTS_BUNDLE:
+    check(_get("Software\\Classes\\" + ext) == OTHER,
+          "关掉开关后 %s 还原给原程序 (%s)" % (ext, _get("Software\\Classes\\" + ext)))
+check(("software\\classes\\" + mod.PROGID_BUNDLE.lower()) not in REG.tree,
+      "关掉开关后容器 ProgID 已移除")
+
+mod._pref_set("AssocBundle", "1")
+mod._write_assoc(tmp, portable=False, mode=mod.ASSOC_WITH_NUM)
+
 print("\n== 5. 不关联任何格式: 全部还原 ==")
 mod._write_assoc(tmp, portable=False, mode=mod.ASSOC_NONE)
 for ext in [".apk"] + [".%d" % i for i in range(10)]:
@@ -163,8 +197,12 @@ for ext in [".apk"] + [".%d" % i for i in range(10)]:
     else:
         check(key not in REG.tree, "%s 的接管已完全撤销" % ext)
 check(("software\\classes\\" + mod.PROGID.lower()) not in REG.tree
-      and ("software\\classes\\" + mod.PROGID_DISPATCH.lower()) not in REG.tree,
-      "两个 ProgID 都删掉了")
+      and ("software\\classes\\" + mod.PROGID_DISPATCH.lower()) not in REG.tree
+      and ("software\\classes\\" + mod.PROGID_BUNDLE.lower()) not in REG.tree,
+      "三个 ProgID 都删掉了")
+for ext in mod._EXTS_BUNDLE:
+    check(_get("Software\\Classes\\" + ext) != mod.PROGID_BUNDLE,
+          "%s 不再指向本程序 (%s)" % (ext, _get("Software\\Classes\\" + ext)))
 bad = [h for h in REG.find("apk-info-viewer")
        if "uninstall" not in h[1] and "appusermodelid" not in h[1]]
 check(not bad, "关联与打开方式里没有本程序 exe 路径: %r" % (bad,))

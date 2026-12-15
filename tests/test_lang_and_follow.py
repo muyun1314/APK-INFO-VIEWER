@@ -240,9 +240,12 @@ def main():
 
     print("\n== 7. 取消跟随: 单选恢复可选, 手选生效 ==")
     cb = None
+    follow_var = str(dlg2._sv["follow"])
     for w in dlg2.winfo_children():
         for c in w.winfo_children():
-            if isinstance(c, tk.Checkbutton):
+            # 设置页还有"同时接管容器格式"的勾选框, 必须按绑定的变量认,
+            # 不能拿最后一个 Checkbutton 充数。
+            if isinstance(c, tk.Checkbutton) and str(c.cget("variable")) == follow_var:
                 cb = c
     check(cb is not None, "找到跟随系统的勾选框")
     cb.invoke()          # 取消勾选

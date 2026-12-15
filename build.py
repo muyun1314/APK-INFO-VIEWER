@@ -28,6 +28,43 @@ APP_ICON = os.path.join(ROOT, "ApkSee", "assets", "app.ico")
 ASSETS = os.path.join(ROOT, "ApkSee", "assets")
 ENTRY = os.path.join(ROOT, "ApkSee", "apksee.pyw")
 
+# 高分屏: 把"本进程按真实 DPI 出图"写进 exe 的清单。
+# 只靠运行时的 SetProcessDpiAwarenessContext 也能生效, 但进程启动到调用之间
+# 会先被系统按 96 DPI 拉伸一次; 清单在加载阶段就生效, 没有这一帧模糊。
+MANIFEST = os.path.join(ROOT, "build", "apksee.manifest")
+MANIFEST_XML = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <assemblyIdentity version="1.0.0.0" processorArchitecture="*"
+                    name="ApkSee.ApkInfoViewer" type="win32"/>
+  <description>APK INFO VIEWER</description>
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls"
+                        version="6.0.0.0" processorArchitecture="*"
+                        publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
+  <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
+    <application>
+      <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
+    </application>
+  </compatibility>
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2, PerMonitor</dpiAwareness>
+    </windowsSettings>
+  </application>
+</assembly>
+"""
+
+
+def write_manifest():
+    os.makedirs(os.path.dirname(MANIFEST), exist_ok=True)
+    with open(MANIFEST, "w", encoding="utf-8") as f:
+        f.write(MANIFEST_XML)
+    return MANIFEST
+
 PAYLOAD_DIST = os.path.join(ROOT, "_payload")
 PAYLOAD_TREE = os.path.join(PAYLOAD_DIST, "APK-INFO-VIEWER")
 FINAL_DIST = os.path.join(ROOT, "dist")
@@ -69,6 +106,7 @@ def move_aside(path):
 COMMON = [
     "--noconfirm", "--windowed",
     "--icon", APP_ICON,
+    "--manifest", write_manifest(),
     "--add-data", ASSETS + ";assets",
     "--exclude-module", "numpy", "--exclude-module", "yaml",
 ]
