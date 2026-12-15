@@ -69,7 +69,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.14"
+APP_VER   = "2.1.15"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -102,7 +102,10 @@ def _ver_newer(a, b):
 
 
 def _lanzou_latest(timeout=8):
-    """读蓝奏云文件夹列表, 返回 (最新版本号, 错误说明)。"""
+    """读蓝奏云文件夹列表, 返回 (最新版本号, 错误说明, 最新安装包的直链页面)。
+
+    文件页本身是公开的(即使文件夹设了密码), 所以"前往下载"直接打开
+    https://<host>/<文件id> 就行 —— 用户不用再手输提取码。"""
     import urllib.parse
     import urllib.request
 
@@ -123,7 +126,7 @@ def _lanzou_latest(timeout=8):
     tv = re.search(r"var\s+\w+\s*=\s*'(\d{6,})'", html)
     kv = re.search(r"var\s+\w+\s*=\s*'([0-9a-fA-F]{24,})'", html)
     if not (fid and uid and puid and file_id and tv and kv):
-        return "", "分享页结构变了，暂时无法检查更新"
+        return "", "分享页结构变了，暂时无法检查更新", ""
     pages = 1
     pm = re.search(r"pgs\s*=\s*(\d+)", html)
     if pm:
@@ -133,7 +136,7 @@ def _lanzou_latest(timeout=8):
             pages = 1
     host = urllib.parse.urlsplit(UPDATE_URL).netloc
     endpoint = "https://%s/filemoreajax.php?file=%s" % (host, file_id.group(1))
-    names = []
+    files = []
     for pg in range(1, pages + 1):
         data = urllib.parse.urlencode({
             "lx": 2, "fid": fid.group(1), "uid": uid.group(1), "puid": puid.group(1),
@@ -144,19 +147,27 @@ def _lanzou_latest(timeout=8):
         try:
             payload = json.loads(raw)
         except Exception:
-            return "", "下载页返回的内容无法识别"
+            return "", "下载页返回的内容无法识别", ""
         if str(payload.get("zt")) != "1":
-            return "", "提取码错误或分享已失效"
+            return "", "提取码错误或分享已失效", ""
         items = payload.get("text") or []
         if not items:
             break
-        names += [str(x.get("name_all") or "") for x in items]
-    vers = []
-    for n in names:
-        vers += UPDATE_NAME_RE.findall(n)
-    if not vers:
-        return "", "分享文件夹里还没有安装包"
-    return max(vers, key=_ver_key), ""
+        for it in items:
+            files.append((str(it.get("name_all") or ""), str(it.get("id") or "")))
+    cands = []
+    for name, fid2 in files:
+        m = UPDATE_NAME_RE.search(name)
+        if m:
+            cands.append((m.group(1), name, fid2))
+    if not cands:
+        return "", "分享文件夹里还没有安装包", ""
+    best = max(cands, key=lambda t: _ver_key(t[0]))
+    # 优先给安装版(Setup.exe); 只有绿色版时退而求其次
+    setups = [c for c in cands if c[0] == best[0] and "setup" in c[1].lower() and c[2]]
+    chosen = setups[0] if setups else best
+    url = ("https://%s/%s" % (host, chosen[2])) if chosen[2] else UPDATE_URL
+    return best[0], "", url
 
 
 def check_update(force=False, timeout=8):
@@ -164,14 +175,15 @@ def check_update(force=False, timeout=8):
     now = time.time()
     if (not force) and _UPDATE_CACHE["latest"] and now - _UPDATE_CACHE["ts"] < 300:
         return {"ok": True, "latest": _UPDATE_CACHE["latest"],
-                "error": "", "url": UPDATE_URL, "pwd": UPDATE_PWD}
+                "error": "", "url": _UPDATE_CACHE.get("file_url") or UPDATE_URL,
+                "pwd": UPDATE_PWD}
     try:
-        latest, err = _lanzou_latest(timeout)
+        latest, err, file_url = _lanzou_latest(timeout)
     except Exception as e:
-        latest, err = "", "%s: %s" % (type(e).__name__, e)
-    _UPDATE_CACHE.update({"ts": now, "latest": latest, "error": err})
+        latest, err, file_url = "", "%s: %s" % (type(e).__name__, e), ""
+    _UPDATE_CACHE.update({"ts": now, "latest": latest, "error": err, "file_url": file_url})
     return {"ok": not err, "latest": latest, "error": err,
-            "url": UPDATE_URL, "pwd": UPDATE_PWD}
+            "url": file_url or UPDATE_URL, "pwd": UPDATE_PWD}
 
 
 def _title_is_ours(s):
@@ -4784,11 +4796,11 @@ class ApkViewer(tk.Tk):
                 return
             if not manual and latest == str(_pref_get("UpdateIgnored", "")):
                 return
-            self._show_update(latest)
+            self._show_update(latest, r.get("url") or UPDATE_URL)
 
         self._later(60, poll)
 
-    def _show_update(self, latest):
+    def _show_update(self, latest, download_url=UPDATE_URL):
         dlg = tk.Toplevel(self)
         dlg.title(_t("发现新版本"))
         dlg.configure(bg=BG)
@@ -4798,11 +4810,17 @@ class ApkViewer(tk.Tk):
             _set_icon(dlg)
         except Exception:
             pass
+        direct = download_url != UPDATE_URL
         tk.Label(dlg, text=_t("发现新版本"), bg=BG, fg=TEXT,
                  font=(FONT, 15, "bold")).pack(anchor="w", padx=20, pady=(16, 6))
         tk.Label(dlg, text="%s  →  %s" % (APP_VER, latest), bg=BG, fg=ACCENT,
                  font=(MONO, 12, "bold")).pack(anchor="w", padx=20)
-        tk.Label(dlg, text=_t("是否前往下载？") + "\n" + _t("提取码：%s") % UPDATE_PWD, bg=BG, fg=TEXT2,
+        # 蓝奏云的文件页本身是公开的, 直接打开它就不需要输提取码;
+        # 只有拿不到文件 id(退回文件夹页)时才把提取码写在弹窗里。
+        body = _t("是否前往下载？")
+        if not direct:
+            body += "\n" + _t("提取码：%s") % UPDATE_PWD
+        tk.Label(dlg, text=body, bg=BG, fg=TEXT2,
                  justify="left", font=(FONT, 9)).pack(anchor="w", padx=20, pady=(8, 4))
         tk.Label(dlg, text="APK INFO VIEWER", bg=BG, fg=MUTED,
                  font=(FONT, 8)).pack(anchor="w", padx=20)
@@ -4810,11 +4828,11 @@ class ApkViewer(tk.Tk):
         def go():
             try:
                 self.clipboard_clear()
-                self.clipboard_append(UPDATE_PWD)
+                self.clipboard_append(UPDATE_PWD)      # 文件夹页仍可能要用, 留着兜底
             except Exception:
                 pass
             try:
-                webbrowser.open(UPDATE_URL)
+                webbrowser.open(download_url)
             except Exception:
                 pass
             self._toast(_t("已打开下载页，提取码已复制"))
