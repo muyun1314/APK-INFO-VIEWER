@@ -58,13 +58,14 @@ def main():
 
     print("\n== 3. 蓝奏云分享文件夹(联网) ==")
     try:
-        latest, err, file_url = mod._lanzou_latest(timeout=10)
+        latest, err, urls = mod._lanzou_latest(timeout=10)
     except Exception as e:
-        latest, err, file_url = "", repr(e), ""
+        latest, err, urls = "", repr(e), {}
     if not err:
         check(re.fullmatch(r"\d+(\.\d+)+", latest) is not None, "读到最新版本号", latest)
-        check(file_url.startswith("https://sharer.lanzouv.com/") and file_url != mod.UPDATE_URL,
-              "直接给出文件页(不用输提取码)", file_url)
+        check(all(u.startswith("https://sharer.lanzouv.com/") and u != mod.UPDATE_URL
+                  for u in urls.values()), "给出文件页(不用输提取码)", urls)
+        check("setup" in urls or "zip" in urls, "至少有一种下载版本", list(urls))
     else:
         print("  [skip] 联网检查不可用: %s" % err)
     try:
@@ -73,7 +74,8 @@ def main():
         r = {"ok": False, "error": repr(e)}
     if r.get("ok"):
         check(r["pwd"] == "h1uz", "提取码随结果返回(兜底用)", r.get("pwd"))
-        check(r["url"] != mod.UPDATE_URL, "下载地址是文件页而不是文件夹页", r.get("url"))
+        check(isinstance(r.get("urls"), dict) and r["urls"], "结果里带安装版/绿色版地址",
+              r.get("urls"))
     else:
         print("  [skip] check_update 不可用: %s" % r.get("error"))
 

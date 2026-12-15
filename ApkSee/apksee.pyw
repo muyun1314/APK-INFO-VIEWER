@@ -69,7 +69,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.15"
+APP_VER   = "2.1.16"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -161,29 +161,34 @@ def _lanzou_latest(timeout=8):
         if m:
             cands.append((m.group(1), name, fid2))
     if not cands:
-        return "", "分享文件夹里还没有安装包", ""
-    best = max(cands, key=lambda t: _ver_key(t[0]))
-    # 优先给安装版(Setup.exe); 只有绿色版时退而求其次
-    setups = [c for c in cands if c[0] == best[0] and "setup" in c[1].lower() and c[2]]
-    chosen = setups[0] if setups else best
-    url = ("https://%s/%s" % (host, chosen[2])) if chosen[2] else UPDATE_URL
-    return best[0], "", url
+        return "", "分享文件夹里还没有安装包", {}
+    best_ver = max(cands, key=lambda t: _ver_key(t[0]))[0]
+    urls = {}
+    for ver, name, fid2 in cands:
+        if ver != best_ver or not fid2:
+            continue
+        low = name.lower()
+        url = "https://%s/%s" % (host, fid2)
+        if low.endswith(".exe") and "setup" in low:
+            urls.setdefault("setup", url)
+        elif low.endswith(".zip"):
+            urls.setdefault("zip", url)
+    return best_ver, "", urls
 
 
 def check_update(force=False, timeout=8):
     """返回 {ok, latest, error, url, pwd}。5 分钟内重复调用走缓存。"""
     now = time.time()
     if (not force) and _UPDATE_CACHE["latest"] and now - _UPDATE_CACHE["ts"] < 300:
-        return {"ok": True, "latest": _UPDATE_CACHE["latest"],
-                "error": "", "url": _UPDATE_CACHE.get("file_url") or UPDATE_URL,
-                "pwd": UPDATE_PWD}
+        return {"ok": True, "latest": _UPDATE_CACHE["latest"], "error": "",
+                "urls": dict(_UPDATE_CACHE.get("urls") or {}), "pwd": UPDATE_PWD}
     try:
-        latest, err, file_url = _lanzou_latest(timeout)
+        latest, err, urls = _lanzou_latest(timeout)
     except Exception as e:
-        latest, err, file_url = "", "%s: %s" % (type(e).__name__, e), ""
-    _UPDATE_CACHE.update({"ts": now, "latest": latest, "error": err, "file_url": file_url})
+        latest, err, urls = "", "%s: %s" % (type(e).__name__, e), {}
+    _UPDATE_CACHE.update({"ts": now, "latest": latest, "error": err, "urls": urls})
     return {"ok": not err, "latest": latest, "error": err,
-            "url": file_url or UPDATE_URL, "pwd": UPDATE_PWD}
+            "urls": urls, "pwd": UPDATE_PWD}
 
 
 def _title_is_ours(s):
@@ -2237,6 +2242,27 @@ _UPDATE_KEYS = ("检查更新", "正在检查更新…", "已是最新版本 %s"
 for _c, _vals in _UPDATE_I18N.items():
     for _k, _v in zip(_UPDATE_KEYS, _vals):
         _I18N.setdefault(_c, {})[_k] = _v
+
+# 下载版本二选一
+for _c, (_a, _b) in {
+    "en": ("Installer", "Portable"),
+    "ja": ("インストーラー版", "ポータブル版"),
+    "ko": ("설치 버전", "포터블 버전"),
+    "fr": ("Version installateur", "Version portable"),
+    "de": ("Installer-Version", "Portable-Version"),
+    "es": ("Versión instalable", "Versión portable"),
+    "pt": ("Versão instalável", "Versão portátil"),
+    "ru": ("Установщик", "Портативная версия"),
+    "it": ("Versione installer", "Versione portabile"),
+    "nl": ("Installerversie", "Draagbare versie"),
+    "hi": ("इंस्टॉलर संस्करण", "पोर्टेबल संस्करण"),
+    "th": ("เวอร์ชันติดตั้ง", "เวอร์ชันพกพา"),
+    "vi": ("Bản cài đặt", "Bản di động"),
+    "id": ("Versi installer", "Versi portabel"),
+    "tr": ("Kurulum sürümü", "Taşınabilir sürüm"),
+}.items():
+    _I18N.setdefault(_c, {})["安装版"] = _a
+    _I18N.setdefault(_c, {})["绿色版"] = _b
 
 # 反向表: 任意语言下的文案 -> 中文原文(也就是词典 key)。换语言时靠它把控件
 # 现有的文字找回来, 再翻成新语言 —— 不需要重建任何控件, 窗口不闪也不跑位。
@@ -4765,7 +4791,7 @@ class ApkViewer(tk.Tk):
                 box["r"] = check_update(force=True)
             except Exception as e:
                 box["r"] = {"ok": False, "latest": "", "error": "%s: %s" % (type(e).__name__, e),
-                            "url": UPDATE_URL, "pwd": UPDATE_PWD}
+                            "urls": {}, "pwd": UPDATE_PWD}
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -4796,11 +4822,12 @@ class ApkViewer(tk.Tk):
                 return
             if not manual and latest == str(_pref_get("UpdateIgnored", "")):
                 return
-            self._show_update(latest, r.get("url") or UPDATE_URL)
+            self._show_update(latest, r.get("urls") or {})
 
         self._later(60, poll)
 
-    def _show_update(self, latest, download_url=UPDATE_URL):
+    def _show_update(self, latest, urls=None):
+        urls = urls or {}
         dlg = tk.Toplevel(self)
         dlg.title(_t("发现新版本"))
         dlg.configure(bg=BG)
@@ -4810,29 +4837,40 @@ class ApkViewer(tk.Tk):
             _set_icon(dlg)
         except Exception:
             pass
-        direct = download_url != UPDATE_URL
         tk.Label(dlg, text=_t("发现新版本"), bg=BG, fg=TEXT,
                  font=(FONT, 15, "bold")).pack(anchor="w", padx=20, pady=(16, 6))
         tk.Label(dlg, text="%s  →  %s" % (APP_VER, latest), bg=BG, fg=ACCENT,
                  font=(MONO, 12, "bold")).pack(anchor="w", padx=20)
-        # 蓝奏云的文件页本身是公开的, 直接打开它就不需要输提取码;
-        # 只有拿不到文件 id(退回文件夹页)时才把提取码写在弹窗里。
-        body = _t("是否前往下载？")
-        if not direct:
-            body += "\n" + _t("提取码：%s") % UPDATE_PWD
-        tk.Label(dlg, text=body, bg=BG, fg=TEXT2,
+        tk.Label(dlg, text=_t("是否前往下载？"), bg=BG, fg=TEXT2,
                  justify="left", font=(FONT, 9)).pack(anchor="w", padx=20, pady=(8, 4))
+        # 安装版 / 绿色版让人自己挑; 只有一个就只显示一个
+        kinds = [k for k in ("setup", "zip") if urls.get(k)]
+        var = tk.StringVar(value=kinds[0] if kinds else "")
+        if kinds:
+            pick = tk.Frame(dlg, bg=BG)
+            pick.pack(anchor="w", padx=20, pady=(0, 2))
+            for key, label in (("setup", "安装版"), ("zip", "绿色版")):
+                if key not in kinds:
+                    continue
+                tk.Radiobutton(pick, text=_t(label), variable=var, value=key,
+                               bg=BG, fg=TEXT, selectcolor=FIELD,
+                               activebackground=BG, activeforeground=TEXT,
+                               font=(FONT, 9)).pack(side="left", padx=(0, 18))
+        else:
+            tk.Label(dlg, text=_t("提取码：%s") % UPDATE_PWD, bg=BG, fg=TEXT2,
+                     justify="left", font=(FONT, 9)).pack(anchor="w", padx=20, pady=(0, 2))
         tk.Label(dlg, text="APK INFO VIEWER", bg=BG, fg=MUTED,
                  font=(FONT, 8)).pack(anchor="w", padx=20)
 
         def go():
+            url = urls.get(var.get()) or UPDATE_URL
             try:
                 self.clipboard_clear()
                 self.clipboard_append(UPDATE_PWD)      # 文件夹页仍可能要用, 留着兜底
             except Exception:
                 pass
             try:
-                webbrowser.open(download_url)
+                webbrowser.open(url)
             except Exception:
                 pass
             self._toast(_t("已打开下载页，提取码已复制"))
