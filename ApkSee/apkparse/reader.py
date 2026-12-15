@@ -243,7 +243,8 @@ class ApkReader:
                 inames=izf.namelist()
                 if "AndroidManifest.xml" not in inames: continue
                 sub=ApkInfo(path=self.path); sub.phase=info.phase
-                res=self._parse_zip(sub,izf,inames,full,sig_blob=blob)
+                aout={}
+                res=self._parse_zip(sub,izf,inames,full,sig_blob=blob,arsc_out=aout)
                 if getattr(res,"error",""):
                     last=res; continue
                 res.container_kind=kind
@@ -256,7 +257,8 @@ class ApkReader:
                 # quick 不做: 要读/解析好几个 split 资源表, 会把首屏拖慢一秒多;
                 # 完整解析在后台进程里跑, 图标很快会补上。
                 if (res.icon_rid or res.round_rid) and not res.icon_from_resource:
-                    try: self._icon_from_splits(res,zf,inner,cand,base_blob=blob,density_only=not full)
+                    try: self._icon_from_splits(res,zf,inner,cand,base_blob=blob,
+                                                density_only=not full,base_arsc=aout.get("arsc"))
                     except Exception: pass
                 # base 里没有本地库时, ABI 由各 split 提供; 合并后徽章行才不会写"通用"
                 if res.splits:
@@ -306,7 +308,7 @@ class ApkReader:
             add(n)
         return cands
     @staticmethod
-    def _icon_from_splits(info,outer,inner,base,base_blob=None,density_only=False):
+    def _icon_from_splits(info,outer,inner,base,base_blob=None,density_only=False,base_arsc=None):
         """base 的资源表里没有图标, 就到各 split 的资源表里找。
 
         density_only=True(quick 阶段)只翻密度分包 —— 启动图标只可能按密度分发,
@@ -325,7 +327,9 @@ class ApkReader:
                 base_zf=zipfile.ZipFile(io.BytesIO(outer.read(base)))
             zips.append(base_zf)
             cached=getattr(info,"_arsc_cache",None)
-            if cached is not None:
+            if base_arsc is not None:
+                tables.append(base_arsc)
+            elif cached is not None:
                 tables.append(cached)
             else:
                 try:
@@ -418,7 +422,7 @@ class ApkReader:
                 d["kind"]=d["kind"] or "config"
             out.append(d)
         return out
-    def _parse_zip(self,info,zf,names,full,sig_blob=None):
+    def _parse_zip(self,info,zf,names,full,sig_blob=None,arsc_out=None):
         try:
             try: info.file_size=os.path.getsize(self.path)
             except OSError: info.file_size=0
@@ -550,7 +554,7 @@ class ApkReader:
                 self._read_signatures(info,self.path,names,zf,blob=sig_blob)
                 self._detect_packers(info,zf,names)
                 info.sdk_level_name=_sdk_level_name(info.target_sdk or info.min_sdk)
-            info._arsc_cache=arsc          # 容器兜底找图标时复用, 不用再解析一遍
+            if arsc_out is not None: arsc_out["arsc"]=arsc   # 容器兜底找图标时复用, 不重新解析
             return info
         finally:
             zf.close()

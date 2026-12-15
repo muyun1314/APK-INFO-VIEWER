@@ -8,6 +8,7 @@
 主题: 跟随 Windows 深浅色模式 — 浅色=米色暖调, 深色=深空蓝科技调。
 """
 import base64
+import copy
 import ctypes
 import io
 import json
@@ -20,6 +21,7 @@ import tempfile
 import threading
 import time
 import traceback
+import webbrowser
 import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 import tkinter as tk
@@ -67,9 +69,109 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.13"
+APP_VER   = "2.1.14"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
+
+# ---------- 检查更新 ----------
+# 下载页是蓝奏云的「带密码文件夹」。没有自己的服务器, 就直接读这个文件夹的
+# 文件列表, 从文件名里找出最新版本号(APK-INFO-VIEWER-<ver>-Setup.exe)。
+UPDATE_URL = "https://sharer.lanzouv.com/b02k7g4pqh"
+UPDATE_PWD = "h1uz"
+UPDATE_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+             "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+UPDATE_NAME_RE = re.compile(r"APK-INFO-VIEWER-(\d+(?:\.\d+)+)", re.I)
+_UPDATE_CACHE = {"ts": 0.0, "latest": "", "error": ""}
+
+
+def _ver_key(v):
+    """'2.1.13' -> (2,1,13,0), 用于比较大小(不是字符串比较)。"""
+    out = []
+    for part in str(v or "").split("."):
+        try:
+            out.append(int(part))
+        except ValueError:
+            out.append(0)
+    while len(out) < 4:
+        out.append(0)
+    return tuple(out[:4])
+
+
+def _ver_newer(a, b):
+    return _ver_key(a) > _ver_key(b)
+
+
+def _lanzou_latest(timeout=8):
+    """读蓝奏云文件夹列表, 返回 (最新版本号, 错误说明)。"""
+    import urllib.parse
+    import urllib.request
+
+    def fetch(url, data=None, referer=None):
+        headers = {"User-Agent": UPDATE_UA}
+        if referer:
+            headers["Referer"] = referer
+            headers["X-Requested-With"] = "XMLHttpRequest"
+        req = urllib.request.Request(url, data=data, headers=headers)
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode("utf-8", "replace")
+
+    html = fetch(UPDATE_URL)
+    fid = re.search(r"'fid'\s*:\s*(\d+)", html)
+    uid = re.search(r"'uid'\s*:\s*'?(\d+)", html)
+    puid = re.search(r"'puid'\s*:\s*'([^']+)'", html)
+    file_id = re.search(r"filemoreajax\.php\?file=(\d+)", html)
+    tv = re.search(r"var\s+\w+\s*=\s*'(\d{6,})'", html)
+    kv = re.search(r"var\s+\w+\s*=\s*'([0-9a-fA-F]{24,})'", html)
+    if not (fid and uid and puid and file_id and tv and kv):
+        return "", "分享页结构变了，暂时无法检查更新"
+    pages = 1
+    pm = re.search(r"pgs\s*=\s*(\d+)", html)
+    if pm:
+        try:
+            pages = max(1, min(5, int(pm.group(1))))
+        except ValueError:
+            pages = 1
+    host = urllib.parse.urlsplit(UPDATE_URL).netloc
+    endpoint = "https://%s/filemoreajax.php?file=%s" % (host, file_id.group(1))
+    names = []
+    for pg in range(1, pages + 1):
+        data = urllib.parse.urlencode({
+            "lx": 2, "fid": fid.group(1), "uid": uid.group(1), "puid": puid.group(1),
+            "pg": pg, "rep": 0, "t": tv.group(1), "k": kv.group(1),
+            "up": 1, "ls": 1, "pwd": UPDATE_PWD,
+        }).encode()
+        raw = fetch(endpoint, data=data, referer=UPDATE_URL)
+        try:
+            payload = json.loads(raw)
+        except Exception:
+            return "", "下载页返回的内容无法识别"
+        if str(payload.get("zt")) != "1":
+            return "", "提取码错误或分享已失效"
+        items = payload.get("text") or []
+        if not items:
+            break
+        names += [str(x.get("name_all") or "") for x in items]
+    vers = []
+    for n in names:
+        vers += UPDATE_NAME_RE.findall(n)
+    if not vers:
+        return "", "分享文件夹里还没有安装包"
+    return max(vers, key=_ver_key), ""
+
+
+def check_update(force=False, timeout=8):
+    """返回 {ok, latest, error, url, pwd}。5 分钟内重复调用走缓存。"""
+    now = time.time()
+    if (not force) and _UPDATE_CACHE["latest"] and now - _UPDATE_CACHE["ts"] < 300:
+        return {"ok": True, "latest": _UPDATE_CACHE["latest"],
+                "error": "", "url": UPDATE_URL, "pwd": UPDATE_PWD}
+    try:
+        latest, err = _lanzou_latest(timeout)
+    except Exception as e:
+        latest, err = "", "%s: %s" % (type(e).__name__, e)
+    _UPDATE_CACHE.update({"ts": now, "latest": latest, "error": err})
+    return {"ok": not err, "latest": latest, "error": err,
+            "url": UPDATE_URL, "pwd": UPDATE_PWD}
 
 
 def _title_is_ours(s):
@@ -2055,6 +2157,75 @@ for _c, _v in {
 }.items():
     _I18N.setdefault(_c, {})[_BUNDLE_CB_KEY] = _v
 
+# 检查更新相关文案
+_UPDATE_I18N = {
+    "en": ["Check for updates", "Checking for updates…", "You're up to date (%s)",
+           "Update check failed:", "New version available", "Go to the download page?",
+           "Access code: %s", "Download", "Ignore this version", "No",
+           "Download page opened; access code copied", "Version %s ignored"],
+    "ja": ["アップデートを確認", "確認中…", "最新版です (%s)", "更新の確認に失敗しました：",
+           "新しいバージョンがあります", "ダウンロードページへ移動しますか？",
+           "抽出コード：%s", "ダウンロード", "このバージョンを無視", "いいえ",
+           "ダウンロードページを開きました。コードをコピーしました", "バージョン %s を無視しました"],
+    "ko": ["업데이트 확인", "확인 중…", "최신 버전입니다 (%s)", "업데이트 확인 실패:",
+           "새 버전이 있습니다", "다운로드 페이지로 이동할까요?", "추출 코드: %s",
+           "다운로드", "이 버전 무시", "아니요",
+           "다운로드 페이지를 열었습니다. 코드가 복사되었습니다", "버전 %s을(를) 무시했습니다"],
+    "fr": ["Vérifier les mises à jour", "Vérification…", "Vous êtes à jour (%s)",
+           "Échec de la vérification :", "Nouvelle version disponible",
+           "Aller à la page de téléchargement ?", "Code d'accès : %s", "Télécharger",
+           "Ignorer cette version", "Non", "Page ouverte, code copié", "Version %s ignorée"],
+    "de": ["Nach Updates suchen", "Suche…", "Sie sind aktuell (%s)",
+           "Update-Prüfung fehlgeschlagen:", "Neue Version verfügbar", "Zur Downloadseite?",
+           "Zugangscode: %s", "Herunterladen", "Diese Version ignorieren", "Nein",
+           "Downloadseite geöffnet, Code kopiert", "Version %s ignoriert"],
+    "es": ["Buscar actualizaciones", "Comprobando…", "Ya tienes la última versión (%s)",
+           "Error al comprobar:", "Nueva versión disponible", "¿Ir a la página de descarga?",
+           "Código: %s", "Descargar", "Ignorar esta versión", "No",
+           "Página abierta, código copiado", "Versión %s ignorada"],
+    "pt": ["Verificar atualizações", "Verificando…", "Você está atualizado (%s)",
+           "Falha na verificação:", "Nova versão disponível", "Ir para a página de download?",
+           "Código: %s", "Baixar", "Ignorar esta versão", "Não",
+           "Página aberta, código copiado", "Versão %s ignorada"],
+    "ru": ["Проверить обновления", "Проверка…", "У вас последняя версия (%s)",
+           "Не удалось проверить:", "Доступна новая версия", "Перейти на страницу загрузки?",
+           "Код доступа: %s", "Скачать", "Игнорировать эту версию", "Нет",
+           "Страница открыта, код скопирован", "Версия %s игнорируется"],
+    "it": ["Controlla aggiornamenti", "Verifica…", "Sei aggiornato (%s)",
+           "Controllo non riuscito:", "Nuova versione disponibile",
+           "Vai alla pagina di download?", "Codice: %s", "Scarica",
+           "Ignora questa versione", "No", "Pagina aperta, codice copiato", "Versione %s ignorata"],
+    "nl": ["Controleren op updates", "Controleren…", "Je bent up-to-date (%s)",
+           "Controle mislukt:", "Nieuwe versie beschikbaar", "Naar de downloadpagina?",
+           "Toegangscode: %s", "Downloaden", "Deze versie negeren", "Nee",
+           "Downloadpagina geopend, code gekopieerd", "Versie %s genegeerd"],
+    "hi": ["अपडेट जाँचें", "जाँच हो रही है…", "आप नवीनतम हैं (%s)", "अपडेट जाँच विफल:",
+           "नया संस्करण उपलब्ध", "डाउनलोड पृष्ठ पर जाएँ?", "एक्सेस कोड: %s", "डाउनलोड",
+           "इस संस्करण को अनदेखा करें", "नहीं", "पृष्ठ खुला, कोड कॉपी हुआ",
+           "संस्करण %s अनदेखा"],
+    "th": ["ตรวจสอบอัปเดต", "กำลังตรวจสอบ…", "เป็นเวอร์ชันล่าสุด (%s)", "ตรวจสอบล้มเหลว:",
+           "มีเวอร์ชันใหม่", "ไปที่หน้าดาวน์โหลด?", "รหัส: %s", "ดาวน์โหลด",
+           "ไม่สนใจเวอร์ชันนี้", "ไม่", "เปิดหน้าแล้ว คัดลอกรหัสแล้ว", "ไม่สนใจเวอร์ชัน %s"],
+    "vi": ["Kiểm tra cập nhật", "Đang kiểm tra…", "Bạn đã là bản mới nhất (%s)",
+           "Kiểm tra thất bại:", "Có bản mới", "Mở trang tải xuống?", "Mã: %s",
+           "Tải xuống", "Bỏ qua bản này", "Không", "Đã mở trang, đã sao chép mã",
+           "Đã bỏ qua bản %s"],
+    "id": ["Periksa pembaruan", "Memeriksa…", "Anda sudah versi terbaru (%s)",
+           "Gagal memeriksa:", "Versi baru tersedia", "Buka halaman unduhan?", "Kode: %s",
+           "Unduh", "Abaikan versi ini", "Tidak", "Halaman dibuka, kode disalin",
+           "Versi %s diabaikan"],
+    "tr": ["Güncellemeleri denetle", "Denetleniyor…", "Güncelsiniz (%s)",
+           "Denetim başarısız:", "Yeni sürüm var", "İndirme sayfasına gidilsin mi?",
+           "Erişim kodu: %s", "İndir", "Bu sürümü yoksay", "Hayır",
+           "Sayfa açıldı, kod kopyalandı", "%s sürümü yoksayıldı"],
+}
+_UPDATE_KEYS = ("检查更新", "正在检查更新…", "已是最新版本 %s", "检查更新失败：",
+                "发现新版本", "是否前往下载？", "提取码：%s", "前往下载",
+                "忽略此版本", "否", "已打开下载页，提取码已复制", "已忽略此版本 %s")
+for _c, _vals in _UPDATE_I18N.items():
+    for _k, _v in zip(_UPDATE_KEYS, _vals):
+        _I18N.setdefault(_c, {})[_k] = _v
+
 # 反向表: 任意语言下的文案 -> 中文原文(也就是词典 key)。换语言时靠它把控件
 # 现有的文字找回来, 再翻成新语言 —— 不需要重建任何控件, 窗口不闪也不跑位。
 _REV = {}
@@ -2823,10 +2994,12 @@ class ApkViewer(tk.Tk):
         self._toast_lbl = None
         self._toast_after = None
         self._after_ids = []            # 所有 self.after 的 id, 关窗时统一取消
+        self._quick_cache = {}          # (路径,大小,mtime) -> ApkInfo, 同一个文件再打开直接命中
         self._build_ui()
         self._retranslate_all()
         self._drop_hook = None
         self._later(120, self._enable_drop)      # 等窗口句柄真正建好再挂拖放
+        self._later(2000, self._auto_check_update)   # 每天第一次启动检查一次更新
         self._set_window_icon()
         try:
             self._pool = ProcessPoolExecutor(max_workers=1, initializer=_syspath_init, initargs=(_BASE_DIR,))
@@ -2860,7 +3033,8 @@ class ApkViewer(tk.Tk):
         S = getattr(self, "_s", 1.0)
         need = 0
         for b in (self.btn_open, self.btn_copy, self.btn_icon, self.btn_fixext,
-                  self.btn_rename, self.btn_custom, self.btn_settings, self.btn_report):
+                  self.btn_rename, self.btn_custom, self.btn_update,
+                  self.btn_settings, self.btn_report):
             need += b.winfo_reqwidth()
         need += int((8 * 7 + 14 * 2 + 30) * S)   # 按钮间隙 + 左右 padx + 余量
         self.minsize(need, int(430 * S))
@@ -2966,6 +3140,8 @@ class ApkViewer(tk.Tk):
         top.pack(fill="x", padx=14, pady=(10, 6))
         self.btn_settings = RButton(top, "设置", command=self._open_settings, kind="ghost")
         self.btn_settings.pack(side="right")
+        self.btn_update = RButton(top, "检查更新", command=self.on_check_update, kind="ghost")
+        self.btn_update.pack(side="right", padx=(0, 8))
         self.btn_custom = RButton(top, "自定义命名", command=self.on_rename_custom, kind="ghost")
         self.btn_custom.pack(side="left")
         self.btn_rename = RButton(top, "按应用名命名", command=self.on_rename_app, kind="ghost")
@@ -3930,9 +4106,18 @@ class ApkViewer(tk.Tk):
         # 仍然只在主线程里碰, 完成后再 render。
         self._quick_token = getattr(self, "_quick_token", 0) + 1
         token = self._quick_token
+        try:
+            st = os.stat(path)
+            cache_key = (os.path.abspath(path), st.st_size, st.st_mtime_ns)
+        except OSError:
+            cache_key = None
         box = {}
 
         def work():
+            hit = self._quick_cache.get(cache_key) if cache_key else None
+            if hit is not None:
+                box["r"] = copy.deepcopy(hit)
+                return
             try:
                 box["r"] = ApkReader(path).read_quick()
             except Exception:
@@ -3946,13 +4131,20 @@ class ApkViewer(tk.Tk):
             if "r" not in box:
                 self._later(25, poll)
                 return
-            self._after_quick(box.pop("r"), path, token)
+            self._after_quick(box.pop("r"), path, token, cache_key)
 
         self._later(15, poll)
 
-    def _after_quick(self, qi, path, token):
+    def _after_quick(self, qi, path, token, cache_key=None):
         if token != getattr(self, "_quick_token", 0) or path != self.current_path:
             return
+        if cache_key and not getattr(qi, "error", ""):
+            try:
+                self._quick_cache[cache_key] = copy.deepcopy(qi)
+                while len(self._quick_cache) > 6:
+                    self._quick_cache.pop(next(iter(self._quick_cache)))
+            except Exception:
+                pass
         self.render(qi)
         if getattr(qi, "error", ""):
             return
@@ -4540,6 +4732,110 @@ class ApkViewer(tk.Tk):
                 self.load(f)
                 return
         self._toast("拖进来的不是文件", kind="warn")
+
+    def on_check_update(self):
+        """手动检查更新: 不管之前忽略过哪个版本, 都要把结果告诉用户。"""
+        self._toast(_t("正在检查更新…"))
+        self._check_update_async(manual=True)
+
+    def _auto_check_update(self):
+        """每天第一次启动检查一次; 忽略过的版本不再弹窗(手动仍会弹)。"""
+        today = time.strftime("%Y%m%d")
+        if str(_pref_get("UpdateLastDay", "")) == today:
+            return
+        self._check_update_async(manual=False)
+
+    def _check_update_async(self, manual):
+        box = {}
+
+        def work():
+            try:
+                box["r"] = check_update(force=True)
+            except Exception as e:
+                box["r"] = {"ok": False, "latest": "", "error": "%s: %s" % (type(e).__name__, e),
+                            "url": UPDATE_URL, "pwd": UPDATE_PWD}
+
+        threading.Thread(target=work, daemon=True).start()
+
+        def poll(tries=0):
+            try:
+                if not self.winfo_exists():
+                    return
+            except tk.TclError:
+                return
+            if "r" not in box:
+                if tries < 150:                 # ~30s 超时
+                    self._later(200, lambda: poll(tries + 1))
+                return
+            r = box["r"]
+            _pref_set("UpdateLastDay", time.strftime("%Y%m%d"))
+            if not r.get("ok"):
+                if manual:
+                    try:
+                        messagebox.showwarning(_t("检查更新"), _t("检查更新失败：") + "\n" + r.get("error", ""),
+                                               parent=self)
+                    except Exception:
+                        pass
+                return
+            latest = r.get("latest") or ""
+            if not latest or not _ver_newer(latest, APP_VER):
+                if manual:
+                    self._toast(_t("已是最新版本 %s") % APP_VER)
+                return
+            if not manual and latest == str(_pref_get("UpdateIgnored", "")):
+                return
+            self._show_update(latest)
+
+        self._later(60, poll)
+
+    def _show_update(self, latest):
+        dlg = tk.Toplevel(self)
+        dlg.title(_t("发现新版本"))
+        dlg.configure(bg=BG)
+        dlg.transient(self)
+        dlg.resizable(False, False)
+        try:
+            _set_icon(dlg)
+        except Exception:
+            pass
+        tk.Label(dlg, text=_t("发现新版本"), bg=BG, fg=TEXT,
+                 font=(FONT, 15, "bold")).pack(anchor="w", padx=20, pady=(16, 6))
+        tk.Label(dlg, text="%s  →  %s" % (APP_VER, latest), bg=BG, fg=ACCENT,
+                 font=(MONO, 12, "bold")).pack(anchor="w", padx=20)
+        tk.Label(dlg, text=_t("是否前往下载？") + "\n" + _t("提取码：%s") % UPDATE_PWD, bg=BG, fg=TEXT2,
+                 justify="left", font=(FONT, 9)).pack(anchor="w", padx=20, pady=(8, 4))
+        tk.Label(dlg, text="APK INFO VIEWER", bg=BG, fg=MUTED,
+                 font=(FONT, 8)).pack(anchor="w", padx=20)
+
+        def go():
+            try:
+                self.clipboard_clear()
+                self.clipboard_append(UPDATE_PWD)
+            except Exception:
+                pass
+            try:
+                webbrowser.open(UPDATE_URL)
+            except Exception:
+                pass
+            self._toast(_t("已打开下载页，提取码已复制"))
+            dlg.destroy()
+
+        def ignore():
+            _pref_set("UpdateIgnored", latest)
+            self._toast(_t("已忽略此版本 %s") % latest)
+            dlg.destroy()
+
+        row = tk.Frame(dlg, bg=BG)
+        row.pack(fill="x", padx=20, pady=(14, 16))
+        RButton(row, _t("前往下载"), command=go, kind="primary").pack(side="right")
+        RButton(row, _t("忽略此版本"), command=ignore, kind="ghost").pack(side="right", padx=(0, 8))
+        RButton(row, _t("否"), command=dlg.destroy, kind="ghost").pack(side="right", padx=(0, 8))
+        dlg.bind("<Escape>", lambda e: dlg.destroy())
+        dlg.update_idletasks()
+        x = self.winfo_rootx() + max(0, (self.winfo_width() - dlg.winfo_reqwidth()) // 2)
+        y = self.winfo_rooty() + max(0, (self.winfo_height() - dlg.winfo_reqheight()) // 2)
+        dlg.geometry("+%d+%d" % (x, y))
+        dlg.grab_set()
 
     def on_open(self):
         p = filedialog.askopenfilename(title="选择安装包 (支持 .apk / .xapk / .apks / .apkm 及被重命名的 APK)",
