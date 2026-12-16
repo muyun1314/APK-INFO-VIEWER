@@ -126,8 +126,12 @@ def main():
         app.update()
         check(app._tabs[0].cget("text") == tab_text, "%s: 主界面标签已翻译" % code,
               app._tabs[0].cget("text"))
-        heads = [w.cget("text") for w in dlg.winfo_children()
-                 if isinstance(w, tk.Label)]
+        heads, _st = [], [dlg]
+        while _st:
+            _w = _st.pop()
+            _st.extend(_w.winfo_children())
+            if isinstance(_w, tk.Label):
+                heads.append(_w.cget("text"))
         check(head_text in heads, "%s: 设置标题已翻译" % code, str(heads[:2]))
         check(ids(app) == before_main, "%s: 主窗口控件没有被重建" % code)
         check(ids(dlg) == before_dlg, "%s: 设置窗口控件没有被重建" % code)
@@ -241,12 +245,14 @@ def main():
     print("\n== 7. 取消跟随: 单选恢复可选, 手选生效 ==")
     cb = None
     follow_var = str(dlg2._sv["follow"])
-    for w in dlg2.winfo_children():
-        for c in w.winfo_children():
-            # 设置页还有"同时接管容器格式"的勾选框, 必须按绑定的变量认,
-            # 不能拿最后一个 Checkbutton 充数。
-            if isinstance(c, tk.Checkbutton) and str(c.cget("variable")) == follow_var:
-                cb = c
+    _st = list(dlg2.winfo_children())
+    while _st:
+        c = _st.pop()
+        _st.extend(c.winfo_children())
+        # 设置页还有"同时接管容器格式"的勾选框, 必须按绑定的变量认,
+        # 不能拿最后一个 Checkbutton 充数。内容现在包在滚动容器里, 得递归找。
+        if isinstance(c, tk.Checkbutton) and str(c.cget("variable")) == follow_var:
+            cb = c
     check(cb is not None, "找到跟随系统的勾选框")
     cb.invoke()          # 取消勾选
     app2.update()

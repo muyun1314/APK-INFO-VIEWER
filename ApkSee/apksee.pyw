@@ -69,7 +69,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.16"
+APP_VER   = "2.1.17"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -2487,10 +2487,21 @@ def _theme_for_mode(mode):
 
 
 def _theme_thumb(name):
-    """设置窗口里的配色预览缩略图(由 gen_theme_previews.py 生成)。"""
+    """设置窗口里的配色预览缩略图(由 gen_theme_previews.py 生成)。
+
+    高分屏时按界面倍率重新缩放到 160*S × 84*S, 否则字放大了、预览图还是 96 DPI
+    的小图, 整张卡片看起来比例失调。"""
     p = os.path.join(_BASE_DIR, "assets", "themes", name + ".png")
     if not os.path.isfile(p):
         return None
+    s = float(globals().get("_UI_SCALE") or 1.0)
+    if s > 1.05 and HAVE_PIL:
+        try:
+            im = Image.open(p)
+            im = im.resize((int(160 * s), int(84 * s)), Image.LANCZOS)
+            return ImageTk.PhotoImage(im)
+        except Exception:
+            pass
     try:
         img = tk.PhotoImage(file=p)
         return img.subsample(4)          # 640x336 -> 160x84, 设置窗口里放得下
@@ -2767,7 +2778,8 @@ class RCard(tk.Canvas):
     """圆角卡片。fill_both=True 时 window 占满卡片(内容卡片, 随窗口伸缩);
     False 时高度自适应内容(英雄卡, 不产生多余留白)。"""
     def __init__(self, master, radius=14, pad=12, fill=None, border=None, fill_both=False, **kw):
-        self._r = radius
+        self._r = max(1, _sp(radius))
+        pad = _sp(pad)
         self._fill_role = None if fill else "CARD"
         self._border_role = None if border else "STROKE"
         self._fill = fill or CARD
@@ -2822,11 +2834,30 @@ class RCard(tk.Canvas):
             self.itemconfigure(self._win, height=max(1, h - 2 * self._pad))
 
 
+def _sp(v):
+    """设计稿像素值 → 当前界面倍率下的像素值(高分屏按 DPI 放大布局尺寸)。
+
+    字号走 Tk 的点数(自动随 DPI 缩放), 而高度/圆角/内边距这些写死的像素值不会,
+    不一起乘倍率的话 150%/200% 下字比按钮大、各处松紧不一。"""
+    try:
+        s = float(globals().get("_UI_SCALE") or 1.0)
+    except Exception:
+        s = 1.0
+    return int(round(v * s))
+
+
 # ---------- 组件: 圆角按钮 ----------
 class RButton(tk.Canvas):
     def __init__(self, master, text, command=None, kind="primary", height=28,
-                 radius=14, padx=13, bg=None):
-        self._f = tkfont.Font(font=(FONT, 9, "bold"))
+                 radius=14, padx=13, bg=None, fs=10):
+        # 菜单栏 / 标签页 / 弹窗按钮统一 10pt 粗体: 以前按钮是 9pt、旁边标签页是 10pt,
+        # 高分屏上两者挨着放, 按钮的字明显小一圈。
+        height = max(1, _sp(height))
+        radius = max(1, _sp(radius))
+        padx = _sp(padx)
+        self._fs = fs
+        self._font = (FONT, fs, "bold")
+        self._f = tkfont.Font(font=self._font)
         self._padx = padx
         width = self._f.measure(text) + padx * 2
         super().__init__(master, width=width, height=height, bg=bg or BG,
@@ -2856,7 +2887,7 @@ class RButton(tk.Canvas):
         self.delete("all")
         self.create_polygon(_rpts(1, 1, w-2, h-2, min(self._r, h // 2 - 1)), fill=fill,
                             outline=outline, smooth=True)
-        self.create_text(w / 2, h / 2, text=self._text, fill=tcol, font=(FONT, 9, "bold"))
+        self.create_text(w / 2, h / 2, text=self._text, fill=tcol, font=self._font)
 
     def restyle(self):
         """就地换肤: 背景与文字按当前配色重画, 控件本身不重建。"""
@@ -2894,7 +2925,7 @@ class RButton(tk.Canvas):
 def make_chip(parent, text, fill=None, fg=None, border=None):
     return tk.Label(parent, text=text, bg=fill or CARD_H, fg=fg or TEXT2, bd=0,
                     highlightthickness=1, highlightbackground=border or STROKE,
-                    font=(FONT, 9), padx=9, pady=3)
+                    font=(FONT, 9), padx=_sp(9), pady=_sp(3))
 
 
 # ---------- 主窗口 ----------
@@ -3175,50 +3206,50 @@ class ApkViewer(tk.Tk):
         # 顶栏: 打开 + 操作按钮一行; 设置固定在最右侧。
         # 导出报告移到「签名 / 校验」tab 之后, 不再占这里的位置。
         top = tk.Frame(self, bg=BG2)
-        top.pack(fill="x", padx=14, pady=(10, 6))
+        top.pack(fill="x", padx=_sp(14), pady=(_sp(10), _sp(6)))
         self.btn_settings = RButton(top, "设置", command=self._open_settings, kind="ghost")
         self.btn_settings.pack(side="right")
         self.btn_update = RButton(top, "检查更新", command=self.on_check_update, kind="ghost")
-        self.btn_update.pack(side="right", padx=(0, 8))
+        self.btn_update.pack(side="right", padx=(0, _sp(8)))
         self.btn_custom = RButton(top, "自定义命名", command=self.on_rename_custom, kind="ghost")
         self.btn_custom.pack(side="left")
         self.btn_rename = RButton(top, "按应用名命名", command=self.on_rename_app, kind="ghost")
-        self.btn_rename.pack(side="left", padx=(8, 0))
+        self.btn_rename.pack(side="left", padx=(_sp(8), 0))
         self.btn_fixext = RButton(top, "改回 .apk", command=self.on_fix_extension, kind="ghost")
-        self.btn_fixext.pack(side="left", padx=(8, 0))
+        self.btn_fixext.pack(side="left", padx=(_sp(8), 0))
         self.btn_icon = RButton(top, "导出图标", command=self.on_export_icon, kind="ghost")
-        self.btn_icon.pack(side="left", padx=(8, 0))
+        self.btn_icon.pack(side="left", padx=(_sp(8), 0))
         self.btn_copy = RButton(top, "复制全部", command=self.on_copy, kind="ghost")
-        self.btn_copy.pack(side="left", padx=(8, 0))
+        self.btn_copy.pack(side="left", padx=(_sp(8), 0))
         self.btn_open = RButton(top, "打开 APK", command=self.on_open, kind="primary")
-        self.btn_open.pack(side="left", padx=(8, 0))
+        self.btn_open.pack(side="left", padx=(_sp(8), 0))
 
         # 英雄卡: logo(左) + 名称/默认名称/包名(右); 下方整行放路径, 再下是徽章
         # 高度自适应内容, 不留多余空白
         self.hero = RCard(self, radius=14, pad=12)
-        self.hero.pack(fill="x", padx=14, pady=(0, 8))
+        self.hero.pack(fill="x", padx=_sp(14), pady=(0, _sp(8)))
         hero = self.hero.inner
         self.icon_canvas = tk.Canvas(hero, width=int(72 * self._s), height=int(72 * self._s),
                                      bg=CARD, highlightthickness=0)
-        self.icon_canvas.grid(row=0, column=0, rowspan=3, padx=(2, 14), pady=2)
+        self.icon_canvas.grid(row=0, column=0, rowspan=3, padx=(_sp(2), _sp(14)), pady=_sp(2))
         self.title_lbl = tk.Label(hero, text="未选择文件", bg=CARD, fg=TEXT,
                                   anchor="w", font=(FONT, 16, "bold"))
         self.title_lbl.grid(row=0, column=1, sticky="w")
         self.sub_lbl = tk.Label(hero, text="点击「打开 APK」或双击 .apk 文件", bg=CARD,
-                                fg=MUTED, anchor="w", font=(FONT, 9))
-        self.sub_lbl.grid(row=1, column=1, sticky="w", pady=(2, 0))
+                                fg=MUTED, anchor="w", font=(FONT, 10))
+        self.sub_lbl.grid(row=1, column=1, sticky="w", pady=(_sp(2), 0))
         self.pkg_lbl = tk.Label(hero, text="", bg=CARD, fg=ACCENT, anchor="w",
                                 cursor="hand2", font=(MONO, 10))
-        self.pkg_lbl.grid(row=2, column=1, sticky="w", pady=(4, 0))
+        self.pkg_lbl.grid(row=2, column=1, sticky="w", pady=(_sp(4), 0))
         # 路径: logo 与名称信息下方, 整行单行显示
         self.path_label = tk.Label(hero, text="", bg=CARD, fg=MUTED, anchor="w",
                                    font=(MONO, 9), cursor="hand2")
-        self.path_label.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.path_label.grid(row=3, column=0, columnspan=2, sticky="w", pady=(_sp(8), 0))
         self.chip_row = tk.Frame(hero, bg=CARD)
-        self.chip_row.grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        self.chip_row.grid(row=4, column=0, columnspan=2, sticky="w", pady=(_sp(6), 0))
         # 签名异常警示单独占一行: 与徽章同行时窗口一窄就被挤成几十像素宽 (只露出半句)
         self.badge_row = tk.Frame(hero, bg=CARD)
-        self.badge_row.grid(row=5, column=0, columnspan=2, sticky="we", pady=(6, 0))
+        self.badge_row.grid(row=5, column=0, columnspan=2, sticky="we", pady=(_sp(6), 0))
         self.badge_row.grid_remove()        # 没有警示时不占高度
         hero.columnconfigure(1, weight=1)
         # 双击复制: 应用名 / 默认名称 / 包名 / 路径
@@ -3231,25 +3262,25 @@ class ApkViewer(tk.Tk):
 
         # 分段标签页: 激活项为蓝底白字; 导出报告紧跟在「签名 / 校验」之后。
         tabbar = tk.Frame(self, bg=BG2)
-        tabbar.pack(fill="x", padx=14, pady=(0, 6))
+        tabbar.pack(fill="x", padx=_sp(14), pady=(0, _sp(6)))
         self._tabs = []
         for i, name in enumerate(("基本信息", "查壳 / 清单", "权限列表", "签名 / 校验")):
             b = tk.Label(tabbar, text=name, bg=ACCENT if i == 0 else CARD_H,
                          fg="#ffffff" if i == 0 else TEXT2,
-                         font=(FONT, 10, "bold"), padx=14, pady=6, cursor="hand2")
-            b.pack(side="left", padx=(0, 4))
+                         font=(FONT, 10, "bold"), padx=_sp(14), pady=_sp(6), cursor="hand2")
+            b.pack(side="left", padx=(0, _sp(4)))
             b.bind("<Button-1>", lambda e, idx=i: self._select_tab(idx))
             b.bind("<Enter>", lambda e, idx=i: self._tab_hover(idx, True))
             b.bind("<Leave>", lambda e, idx=i: self._tab_hover(idx, False))
             self._tabs.append(b)
         self.btn_report = RButton(tabbar, "导出报告", command=self.on_export_report,
                                   kind="ghost")
-        self.btn_report.pack(side="left", padx=(10, 0))
+        self.btn_report.pack(side="left", padx=(_sp(10), 0))
         self._cur = 0
 
         # 内容卡片: 占据剩余全部高度
         self.content = RCard(self, radius=14, pad=4, fill_both=True)
-        self.content.pack(fill="both", expand=True, padx=14, pady=(0, 12))
+        self.content.pack(fill="both", expand=True, padx=_sp(14), pady=(0, _sp(12)))
         cw = self.content.inner
         cw.pack_propagate(False)
         self._hs_sync = []          # 各页横向滚动条的同步函数
@@ -3319,15 +3350,15 @@ class ApkViewer(tk.Tk):
         # 页2: 查壳 / 清单 (顶部结论条 + 明细)
         self.page_pack, self._pack_scroll, self._pack_hs = _page()
         self.pack_head = tk.Frame(self.page_pack, bg=CARD)
-        self.pack_head.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 0))
+        self.pack_head.grid(row=0, column=0, sticky="ew", padx=_sp(12), pady=(_sp(8), 0))
         self.pack_grid = tk.Frame(self._pack_scroll, bg=CARD)
         self._pack_win = _page_bind(self._pack_scroll, "pack_grid", self._pack_hs)
 
         # 页3: 权限列表
         self.page_perm, self._perm_scroll, self._perm_hs = _page()
         self.perm_count = tk.Label(self.page_perm, text="", bg=CARD, fg=TEXT2,
-                                   anchor="w", font=(FONT, 9))
-        self.perm_count.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 4))
+                                   anchor="w", font=(FONT, 10))
+        self.perm_count.grid(row=0, column=0, sticky="ew", padx=_sp(12), pady=(_sp(8), _sp(4)))
         self.perm_grid = tk.Frame(self._perm_scroll, bg=CARD)
         self._perm_win = _page_bind(self._perm_scroll, "perm_grid", self._perm_hs)
 
@@ -3335,7 +3366,7 @@ class ApkViewer(tk.Tk):
         self.page_sig, self._sig_scroll, self._sig_hs = _page()
         # 警示条占页面顶部 (row 0), 滚动区在 row 1
         self.sig_warn = tk.Frame(self.page_sig, bg=CARD)
-        self.sig_warn.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 0))
+        self.sig_warn.grid(row=0, column=0, sticky="ew", padx=_sp(12), pady=(_sp(8), 0))
         self.sig_grid = tk.Frame(self._sig_scroll, bg=CARD)
         self._sig_win = _page_bind(self._sig_scroll, "sig_grid", self._sig_hs)
 
@@ -3437,7 +3468,8 @@ class ApkViewer(tk.Tk):
         try:
             st.configure("Theme.TCombobox", fieldbackground=FIELD, background=CARD,
                          foreground=TEXT, arrowcolor=TEXT, bordercolor=STROKE,
-                         lightcolor=CARD, darkcolor=CARD, padding=(6, 2))
+                         lightcolor=CARD, darkcolor=CARD,
+                         font=(FONT, 10), padding=(_sp(6), _sp(2)))
             st.map("Theme.TCombobox",
                    fieldbackground=[("readonly", FIELD), ("disabled", CARD)],
                    foreground=[("readonly", TEXT), ("disabled", MUTED)],
@@ -3451,7 +3483,7 @@ class ApkViewer(tk.Tk):
                          ("*TCombobox*Listbox.foreground", TEXT),
                          ("*TCombobox*Listbox.selectBackground", ACCENT),
                          ("*TCombobox*Listbox.selectForeground", "#ffffff"),
-                         ("*TCombobox*Listbox.font", (FONT, 9))):
+                         ("*TCombobox*Listbox.font", (FONT, 10))):
             try:
                 self.option_add(opt, val)
             except Exception:
@@ -3481,6 +3513,16 @@ class ApkViewer(tk.Tk):
         dlg.resizable(False, False)
         dlg.protocol("WM_DELETE_WINDOW", lambda: self._close_settings(dlg))
         self._settings_dlg = dlg
+        # 内容放进可纵向滚动的 body: 高 DPI 下整页会比屏幕还高, 以前会被裁掉底部(语言/关闭按钮)。
+        # 只有真的放不下时才显示滚动条, 放得下时和普通窗口没区别。
+        dlg._scroll = tk.Canvas(dlg, bg=BG, highlightthickness=0, bd=0)
+        dlg._vsb = ttk.Scrollbar(dlg, orient="vertical", command=dlg._scroll.yview,
+                                 style="DarkS.Vertical.TScrollbar")
+        dlg._scroll.configure(yscrollcommand=dlg._vsb.set)
+        dlg._scroll.pack(side="left", fill="both", expand=True)
+        dlg._body = tk.Frame(dlg._scroll, bg=BG)
+        dlg._body_win = dlg._scroll.create_window(0, 0, window=dlg._body, anchor="nw")
+        dlg.bind("<MouseWheel>", lambda e: self._settings_wheel(dlg, e))
         self._build_settings_content(dlg)
         # 内容是用中文字面量搭出来的, 只有"切换语言"那条路径会重译;
         # 直接以英文/日文启动再打开设置时, 标题是译好的、正文却还是中文(用户截图里就是这个样子)。
@@ -3504,6 +3546,16 @@ class ApkViewer(tk.Tk):
         except Exception:
             pass
         _settings_mark_write(_top_hwnd_of(dlg))
+
+    def _settings_wheel(self, dlg, e):
+        """设置窗口里的滚轮: 内容超出屏幕时上下滚, 同时拦住主窗的全局滚轮。"""
+        try:
+            cv = getattr(dlg, "_scroll", None)
+            if cv is not None:
+                cv.yview_scroll(-1 * int(e.delta / 120), "units")
+        except Exception:
+            pass
+        return "break"
 
     def _settings_vars(self, dlg):
         """设置窗口的状态变量只建一次 —— 换肤时不会再被重置。"""
@@ -3663,6 +3715,7 @@ class ApkViewer(tk.Tk):
 
     def _build_settings_content(self, dlg):
         dlg.configure(bg=BG)
+        body = getattr(dlg, "_body", dlg)      # 有滚动容器时内容挂在 body 上
         sv = self._settings_vars(dlg)
         cur = globals().get("CUR_THEME", "light")
         cur_idx = THEME_ORDER.index(cur) if cur in THEME_ORDER else 0
@@ -3735,11 +3788,11 @@ class ApkViewer(tk.Tk):
             box = tk.Frame(parent, bg=BG)
             box.pack(side="left", padx=padx)
             tk.Label(box, text=caption, bg=BG, fg=TEXT2,
-                     font=(FONT, 9, "bold")).pack(side="left")
+                     font=(FONT, 10, "bold")).pack(side="left")
             cb = ttk.Combobox(box, textvariable=var, state="readonly", width=13,
                               style="Theme.TCombobox",
                               values=[_theme_label(k) for k in keys])
-            cb.pack(side="left", padx=(6, 0))
+            cb.pack(side="left", padx=(_sp(6), 0))
             cb.bind("<<ComboboxSelected>>", on_pick)
             combos.append((cb, keys))
             return cb
@@ -3838,18 +3891,18 @@ class ApkViewer(tk.Tk):
             if code:
                 self._apply_lang(code)
 
-        head = tk.Label(dlg, text="设置", bg=BG, fg=TEXT, font=(FONT, 15, "bold"))
-        head.pack(anchor="w", padx=18, pady=(12, 6))
+        head = tk.Label(body, text="设置", bg=BG, fg=TEXT, font=(FONT, 16, "bold"))
+        head.pack(anchor="w", padx=_sp(18), pady=(_sp(12), _sp(6)))
 
         # ---- 1. 主题配色: 图片在上, 文字在下, 横向滚动 ----
-        sec1 = tk.LabelFrame(dlg, text=" 1. 主题颜色 ", bg=BG, fg=TEXT,
-                             font=(FONT, 10, "bold"), bd=1,
+        sec1 = tk.LabelFrame(body, text=" 1. 主题颜色 ", bg=BG, fg=TEXT,
+                             font=(FONT, 11, "bold"), bd=1,
                              highlightbackground=STROKE)
-        sec1.pack(fill="x", padx=18, pady=(0, 8))
+        sec1.pack(fill="x", padx=_sp(18), pady=(0, _sp(8)))
         tk.Label(sec1, text="选中即生效；跟随系统时, 选中的配色会记到当前系统模式(深/浅)下",
-                 bg=BG, fg=MUTED, font=(FONT, 8)).pack(anchor="w", padx=10, pady=(4, 2))
+                 bg=BG, fg=MUTED, font=(FONT, 9)).pack(anchor="w", padx=_sp(10), pady=(_sp(4), _sp(2)))
         box = tk.Frame(sec1, bg=BG)
-        box.pack(fill="x", padx=10, pady=(0, 8))
+        box.pack(fill="x", padx=_sp(10), pady=(0, _sp(8)))
         hsb = ttk.Scrollbar(box, orient="horizontal", style="DarkS.Horizontal.TScrollbar")
         cv = tk.Canvas(box, bg=BG, highlightthickness=0, width=int(496 * self._s),
                        height=int(120 * self._s), xscrollcommand=hsb.set)
@@ -3867,60 +3920,63 @@ class ApkViewer(tk.Tk):
             if img is not None:
                 thumbs.append(img)
                 lab = tk.Label(card, image=img, bg=CARD, cursor="hand2")
-                lab.pack(side="top", padx=6, pady=(6, 2))
+                lab.pack(side="top", padx=_sp(6), pady=(_sp(6), _sp(2)))
                 lab.bind("<Button-1>", lambda e, idx=i: on_theme(idx))
             else:
-                tk.Frame(card, width=160, height=84, bg=t["BG"]).pack(side="top", padx=6, pady=6)
+                tk.Frame(card, width=int(160 * self._s), height=int(84 * self._s),
+                         bg=t["BG"]).pack(side="top", padx=_sp(6), pady=_sp(6))
             bottom = tk.Frame(card, bg=CARD)
-            bottom.pack(side="top", fill="x", padx=6, pady=(0, 6))
+            bottom.pack(side="top", fill="x", padx=_sp(6), pady=(0, _sp(6)))
             tk.Radiobutton(bottom, variable=sv["theme"], value=i,
                            command=lambda idx=i: on_theme(idx),
                            bg=CARD, fg=TEXT, selectcolor=ACCENT, activebackground=CARD_H,
-                           font=(FONT, 8)).pack(side="left")
+                           font=(FONT, 10)).pack(side="left")
             tk.Label(bottom, text=_theme_label(name), bg=CARD, fg=TEXT,
-                     font=(FONT, 9, "bold"), cursor="hand2").pack(side="left", padx=(2, 0))
-            card.pack(side="left", padx=(4, 0), pady=4)
+                     font=(FONT, 10, "bold"), cursor="hand2").pack(side="left", padx=(_sp(2), 0))
+            card.pack(side="left", padx=(_sp(4), 0), pady=_sp(4))
         cards.update_idletasks()
-        cv.configure(scrollregion=cv.bbox("all"))
+        # 卡片比预设的 120 高时(字号/内边距放大后)按实际需求撑开, 避免卡名被横向滚动条压住
+        cv.configure(height=max(int(120 * self._s), cards.winfo_reqheight()),
+                     scrollregion=cv.bbox("all"))
         dlg._thumbs = thumbs          # 必须留引用, 否则 PhotoImage 被 GC 后预览变空白
 
         # ---- 2. 跟随系统 + 深/浅两套配色 (同一行, 省高度) ----
-        sec2 = tk.LabelFrame(dlg, text=" 2. 深浅色自动切换 ", bg=BG, fg=TEXT,
-                             font=(FONT, 10, "bold"), bd=1,
+        sec2 = tk.LabelFrame(body, text=" 2. 深浅色自动切换 ", bg=BG, fg=TEXT,
+                             font=(FONT, 11, "bold"), bd=1,
                              highlightbackground=STROKE)
-        sec2.pack(fill="x", padx=18, pady=(0, 8))
+        sec2.pack(fill="x", padx=_sp(18), pady=(0, _sp(8)))
         tk.Checkbutton(sec2, text="跟随 Windows 系统自动切换深色 / 浅色",
                        variable=sv["follow"], command=on_follow, bg=BG, fg=TEXT,
                        selectcolor=FIELD, activebackground=BG, activeforeground=TEXT,
-                       font=(FONT, 9), anchor="w").pack(fill="x", padx=10, pady=(6, 2))
+                       font=(FONT, 10), anchor="w").pack(fill="x", padx=_sp(10), pady=(_sp(6), _sp(2)))
         tk.Label(sec2, text="开启后按下面两套配色自动切换; 关闭时使用上方当前选中的配色。",
-                 bg=BG, fg=MUTED, font=(FONT, 8), anchor="w").pack(fill="x", padx=10, pady=(0, 4))
+                 bg=BG, fg=MUTED, font=(FONT, 9), anchor="w").pack(fill="x", padx=_sp(10), pady=(0, _sp(4)))
         pick_row = tk.Frame(sec2, bg=BG)
-        pick_row.pack(fill="x", padx=10, pady=(0, 8))
+        pick_row.pack(fill="x", padx=_sp(10), pady=(0, _sp(8)))
         dark_themes = [n for n in THEME_ORDER if THEMES[n]["DARK"]]
         light_themes = [n for n in THEME_ORDER if not THEMES[n]["DARK"]]
         combos = []
         dlg._theme_combos = combos
         _dropdown_group(pick_row, "深色时使用", dark_themes, sv["dark"], on_dark_theme)
         _dropdown_group(pick_row, "浅色时使用", light_themes, sv["light"], on_light_theme,
-                        padx=(18, 0))
+                        padx=(_sp(18), 0))
 
         # ---- 3. 关联格式 ----
-        sec3 = tk.LabelFrame(dlg, text=" 3. 关联格式 ", bg=BG, fg=TEXT,
-                             font=(FONT, 10, "bold"), bd=1,
+        sec3 = tk.LabelFrame(body, text=" 3. 关联格式 ", bg=BG, fg=TEXT,
+                             font=(FONT, 11, "bold"), bd=1,
                              highlightbackground=STROKE)
-        sec3.pack(fill="x", padx=18, pady=(0, 8))
+        sec3.pack(fill="x", padx=_sp(18), pady=(0, _sp(8)))
         dlg._assoc_radios = []
         dlg._assoc_busy = False
         for rb_text, rb_val, rb_pad in ((
-                ("不关联任何格式（恢复系统默认）", ASSOC_NONE, (7, 0)),
-                ("只关联 .apk（最保守）", ASSOC_APK_ONLY, (4, 0)),
-                ("关联 .apk 和 .1（支持被重命名的 APK）", ASSOC_WITH_NUM, (4, 0)))):
+                ("不关联任何格式（恢复系统默认）", ASSOC_NONE, (_sp(7), 0)),
+                ("只关联 .apk（最保守）", ASSOC_APK_ONLY, (_sp(4), 0)),
+                ("关联 .apk 和 .1（支持被重命名的 APK）", ASSOC_WITH_NUM, (_sp(4), 0)))):
             rb = tk.Radiobutton(sec3, text=rb_text, variable=sv["assoc"], value=rb_val,
                                 command=on_assoc, bg=BG, fg=TEXT,
                                 selectcolor=FIELD, activebackground=BG,
-                                activeforeground=TEXT, font=(FONT, 9), anchor="w")
-            rb.pack(fill="x", padx=10, pady=rb_pad)
+                                activeforeground=TEXT, font=(FONT, 10), anchor="w")
+            rb.pack(fill="x", padx=_sp(10), pady=rb_pad)
             dlg._assoc_radios.append(rb)
 
         def on_bundle_toggle():
@@ -3932,8 +3988,8 @@ class ApkViewer(tk.Tk):
             sec3, text="同时接管 .xapk / .apks / .apkm（双击查看、右键改名）",
             variable=sv["assoc_bundle"], command=on_bundle_toggle,
             bg=BG, fg=TEXT, selectcolor=FIELD, activebackground=BG,
-            activeforeground=TEXT, font=(FONT, 9), anchor="w")
-        bundle_cb.pack(fill="x", padx=28, pady=(2, 4))
+            activeforeground=TEXT, font=(FONT, 10), anchor="w")
+        bundle_cb.pack(fill="x", padx=_sp(28), pady=(_sp(2), _sp(4)))
         if sv["assoc"].get() == ASSOC_NONE:
             bundle_cb.configure(state="disabled")
         dlg._assoc_bundle_cb = bundle_cb
@@ -3944,17 +4000,17 @@ class ApkViewer(tk.Tk):
                 "关联 .1：用智能分发器二次判断，只有文件名含 apk 且内容确实是 APK 才打开；\n"
                 "model.prt.1 等文件会转给原默认程序。代价是 .0~.9 被临时接管，卸载时逐个还原。")
         dlg._assoc_note_text = note
-        dlg._assoc_note = tk.Label(sec3, text=note, bg=BG, fg=MUTED, font=(FONT, 8),
+        dlg._assoc_note = tk.Label(sec3, text=note, bg=BG, fg=MUTED, font=(FONT, 9),
                                    justify="left", anchor="w")
-        dlg._assoc_note.pack(fill="x", padx=10, pady=(5, 7))
+        dlg._assoc_note.pack(fill="x", padx=_sp(10), pady=(_sp(5), _sp(7)))
 
         # ---- 4. 语言 ----
-        sec4 = tk.LabelFrame(dlg, text=" 4. 语言 ", bg=BG, fg=TEXT,
-                             font=(FONT, 10, "bold"), bd=1,
+        sec4 = tk.LabelFrame(body, text=" 4. 语言 ", bg=BG, fg=TEXT,
+                             font=(FONT, 11, "bold"), bd=1,
                              highlightbackground=STROKE)
-        sec4.pack(fill="x", padx=18, pady=(0, 8))
+        sec4.pack(fill="x", padx=_sp(18), pady=(0, _sp(8)))
         lang_row = tk.Frame(sec4, bg=BG)
-        lang_row.pack(fill="x", padx=10, pady=(6, 8))
+        lang_row.pack(fill="x", padx=_sp(10), pady=(_sp(6), _sp(8)))
         lang_cb = ttk.Combobox(lang_row, textvariable=sv["lang"], state="readonly",
                                width=26, style="Theme.TCombobox",
                                values=[name for _c, name in LANGUAGES])
@@ -3962,8 +4018,8 @@ class ApkViewer(tk.Tk):
         lang_cb.bind("<<ComboboxSelected>>", on_lang)
         dlg._lang_combo = lang_cb
 
-        btns = tk.Frame(dlg, bg=BG)
-        btns.pack(fill="x", padx=18, pady=(0, 10))
+        btns = tk.Frame(body, bg=BG)
+        btns.pack(fill="x", padx=_sp(18), pady=(0, _sp(10)))
         RButton(btns, "关闭", command=lambda: self._close_settings(dlg),
                 kind="ghost").pack(side="right")
         # 打开时就要按当前状态定好: 跟随系统 -> 上方单选立即置灰
@@ -3976,10 +4032,34 @@ class ApkViewer(tk.Tk):
         左边被裁掉一截(看起来像"文字跑出框外")。所以按内容需要放宽, 只封顶屏幕宽。
         """
         dlg.update_idletasks()
-        h = min(dlg.winfo_reqheight(), dlg.winfo_screenheight() - 80)
-        w = max(int(520 * self._s), dlg.winfo_reqwidth() + 4)
+        # 内容在可滚动的 Canvas+body 里: 窗口高度按 body 实际需求算, 超出屏幕才出滚动条
+        body = getattr(dlg, "_body", None)
+        cv = getattr(dlg, "_scroll", None)
+        vsb = getattr(dlg, "_vsb", None)
+        src = body if body is not None else dlg
+        req_w, req_h = src.winfo_reqwidth(), src.winfo_reqheight()
+        w = max(int(520 * self._s), req_w + 4)
         w = min(w, dlg.winfo_screenwidth() - 40)
-        dlg.geometry("%dx%d" % (w, h))
+        max_h = max(240, dlg.winfo_screenheight() - 80 - _sp(40))   # 再给系统标题栏留出余量
+        if cv is not None and body is not None:
+            need_scroll = req_h > max_h
+            if need_scroll:
+                if vsb is not None and not vsb.winfo_ismapped():
+                    vsb.pack(side="right", fill="y")
+                sbw = vsb.winfo_reqwidth() if vsb is not None else 0
+            else:
+                if vsb is not None:
+                    vsb.pack_forget()
+                sbw = 0
+            cw = max(1, w - sbw)
+            h = min(req_h, max_h)
+            cv.itemconfigure(dlg._body_win, width=cw)
+            cv.configure(width=cw, height=h, scrollregion=(0, 0, cw, req_h))
+            cv.yview_moveto(0)
+            dlg.geometry("%dx%d" % (w, h))
+        else:
+            h = min(req_h, max_h)
+            dlg.geometry("%dx%d" % (w, h))
         dlg.update_idletasks()
         x = self.winfo_rootx() + (self.winfo_width() - w) // 2
         y = self.winfo_rooty() + (self.winfo_height() - h) // 2
@@ -4021,15 +4101,15 @@ class ApkViewer(tk.Tk):
             self._sync_hscrolls()
             return
         self._clear_rows(parent)
-        parent.columnconfigure(0, minsize=120)      # 列宽跟随最长标签, 不再写死 20 字符导致截断
+        parent.columnconfigure(0, minsize=_sp(120))      # 列宽跟随最长标签, 不再写死 20 字符导致截断
         parent.columnconfigure(1, weight=1)
         for i, (k, v, _cp) in enumerate(rows):
             key = tk.Label(parent, text=k, bg=CARD, fg=TEXT2, anchor="w",
                            font=(FONT, 9), cursor="hand2")
-            key.grid(row=i, column=0, sticky="w", padx=(4, 10), pady=5)
+            key.grid(row=i, column=0, sticky="w", padx=(_sp(4), _sp(10)), pady=_sp(5))
             val = tk.Label(parent, text=str(v), bg=CARD, fg=TEXT, anchor="w", justify="left",
                            font=(MONO, 9), cursor="hand2")
-            val.grid(row=i, column=1, sticky="we", pady=5)
+            val.grid(row=i, column=1, sticky="we", pady=_sp(5))
             # 双击复制读当前文本 (控件复用后仍复制最新值)
             val.bind("<Double-Button-1>", lambda e, lab=val: self._copy_text(lab.cget("text"), lab))
             key.bind("<Double-Button-1>", lambda e, lab=key: self._copy_text(lab.cget("text"), lab))
@@ -4076,12 +4156,12 @@ class ApkViewer(tk.Tk):
         bg = ACCENT if kind == "ok" else "#e8590c"
         icon = "✔ " if kind == "ok" else "⚠ "
         lbl = tk.Label(self, text=icon + text, bg=bg, fg="#ffffff", bd=0,
-                       font=(FONT, 9, "bold"), padx=16, pady=7)
+                       font=(FONT, 10, "bold"), padx=_sp(16), pady=_sp(7))
         self._toast_lbl = lbl
         # 显示在软件窗口底部居中, 不遮挡顶部按钮行, 并避开底部滚动条
         def _place():
-            lbl.place(relx=0.5, rely=1.0, x=0, y=-16, anchor="s",
-                      width=max(200, self.winfo_width() - 60))
+            lbl.place(relx=0.5, rely=1.0, x=0, y=-_sp(16), anchor="s",
+                      width=max(_sp(200), self.winfo_width() - _sp(60)))
         _place()
         lbl.bind("<Configure>", lambda e: _place(), add="+")
         if duration is None:
@@ -4337,11 +4417,11 @@ class ApkViewer(tk.Tk):
             row.pack(fill="x")
             pl = tk.Label(row, text=p, bg=row["bg"], fg=ACCENT, anchor="w",
                           font=(MONO, 9), cursor="hand2")
-            pl.pack(side="left", padx=(4, 8), pady=4)
+            pl.pack(side="left", padx=(_sp(4), _sp(8)), pady=_sp(4))
             dtext = describe_perm(p)
             dl = tk.Label(row, text=dtext, bg=row["bg"], fg=TEXT2, anchor="w",
                           justify="left", font=(FONT, 9), cursor="hand2")
-            dl.pack(side="left", fill="x", expand=True, pady=4)
+            dl.pack(side="left", fill="x", expand=True, pady=_sp(4))
             pl.bind("<Double-Button-1>", lambda e, t=p, lab=pl: self._copy_text(t, lab))
             dl.bind("<Double-Button-1>", lambda e, t=dtext, lab=dl: self._copy_text(t, lab))
         self.perm_grid.update_idletasks()
@@ -4354,18 +4434,19 @@ class ApkViewer(tk.Tk):
         sc = getattr(i, "signing_consistency", None) or {}
         if getattr(i, "phase", "full") == "quick":
             ph = tk.Label(self.sig_warn, text="⏳  签名 / 证书详细分析中…",
-                          bg=FIELD, fg=TEXT2, anchor="w", font=(FONT, 9), padx=10, pady=8)
+                          bg=FIELD, fg=TEXT2, anchor="w", font=(FONT, 9),
+                          padx=_sp(10), pady=_sp(8))
             ph.pack(fill="x")
         elif sc.get("status") in ("mismatch", "suspicious"):
             title = crack_label(sc, long=True)
             head = tk.Label(self.sig_warn, text="⚠  " + title,
                             bg="#e8590c", fg="#ffffff", anchor="w",
-                            font=(FONT, 10, "bold"), padx=10, pady=6, cursor="hand2")
+                            font=(FONT, 10, "bold"), padx=_sp(10), pady=_sp(6), cursor="hand2")
             head.pack(fill="x")
             detext = "\n".join(sc.get("lines") or [sc.get("detail", "")])
             det = tk.Label(self.sig_warn, text=detext, bg="#fff3e0", fg="#7c2d12",
-                           anchor="w", justify="left", font=(FONT, 9), padx=10, pady=6,
-                           cursor="hand2")
+                           anchor="w", justify="left", font=(FONT, 9),
+                           padx=_sp(10), pady=_sp(6), cursor="hand2")
             det.pack(fill="x")
             head.bind("<Double-Button-1>", lambda e, t=title, lab=head: self._copy_text(t, lab))
             det.bind("<Double-Button-1>", lambda e, t=detext, lab=det: self._copy_text(t, lab))
@@ -4438,7 +4519,7 @@ class ApkViewer(tk.Tk):
         chips.append((abi, None, None, None, ", ".join(archs) or "通用"))
         for t, f, g, b, cp in chips:
             chip = make_chip(self.chip_row, t, fill=f, fg=g, border=b)
-            chip.pack(side="left", padx=(0, 7))
+            chip.pack(side="left", padx=(0, _sp(7)))
             chip.configure(cursor="hand2")
             chip.bind("<Double-Button-1>", lambda e, t=cp, lab=chip: self._copy_text(t, lab))
         # 签名异常: 独占一整行 (与徽章同行会被挤扁, 导致警示文字只剩几个字)
@@ -4449,7 +4530,7 @@ class ApkViewer(tk.Tk):
         if warn:
             w = tk.Label(self.badge_row, text="⚠ " + warn, bg="#e8590c", fg="#ffffff", bd=0,
                          highlightthickness=1, highlightbackground="#c2410c", anchor="w",
-                         font=(FONT, 9, "bold"), padx=10, pady=4, cursor="hand2")
+                         font=(FONT, 9, "bold"), padx=_sp(10), pady=_sp(4), cursor="hand2")
             w.pack(fill="x")
             w.bind("<Double-Button-1>",
                    lambda e, t=sc.get("detail", ""), lab=w: self._copy_text(t, lab))
@@ -4530,12 +4611,12 @@ class ApkViewer(tk.Tk):
         else:
             bg, fg2, fgc = STROKE, FIELD, TEXT2
         head = tk.Label(self.pack_head, text=text, bg=bg, fg="#ffffff", anchor="w",
-                        font=(FONT, 10, "bold"), padx=10, pady=6, cursor="hand2")
+                        font=(FONT, 10, "bold"), padx=_sp(10), pady=_sp(6), cursor="hand2")
         head.pack(fill="x")
         head.bind("<Double-Button-1>", lambda e, t=text, lab=head: self._copy_text(t, lab))
         if sub:
             det = tk.Label(self.pack_head, text=sub, bg=fg2, fg=fgc, anchor="w",
-                           justify="left", font=(FONT, 9), padx=10, pady=6, cursor="hand2")
+                           justify="left", font=(FONT, 9), padx=_sp(10), pady=_sp(6), cursor="hand2")
             det.pack(fill="x")
             det.bind("<Double-Button-1>", lambda e, t=sub, lab=det: self._copy_text(t, lab))
 
@@ -4838,29 +4919,29 @@ class ApkViewer(tk.Tk):
         except Exception:
             pass
         tk.Label(dlg, text=_t("发现新版本"), bg=BG, fg=TEXT,
-                 font=(FONT, 15, "bold")).pack(anchor="w", padx=20, pady=(16, 6))
+                 font=(FONT, 16, "bold")).pack(anchor="w", padx=_sp(20), pady=(_sp(16), _sp(6)))
         tk.Label(dlg, text="%s  →  %s" % (APP_VER, latest), bg=BG, fg=ACCENT,
-                 font=(MONO, 12, "bold")).pack(anchor="w", padx=20)
+                 font=(MONO, 12, "bold")).pack(anchor="w", padx=_sp(20))
         tk.Label(dlg, text=_t("是否前往下载？"), bg=BG, fg=TEXT2,
-                 justify="left", font=(FONT, 9)).pack(anchor="w", padx=20, pady=(8, 4))
+                 justify="left", font=(FONT, 10)).pack(anchor="w", padx=_sp(20), pady=(_sp(8), _sp(4)))
         # 安装版 / 绿色版让人自己挑; 只有一个就只显示一个
         kinds = [k for k in ("setup", "zip") if urls.get(k)]
         var = tk.StringVar(value=kinds[0] if kinds else "")
         if kinds:
             pick = tk.Frame(dlg, bg=BG)
-            pick.pack(anchor="w", padx=20, pady=(0, 2))
+            pick.pack(anchor="w", padx=_sp(20), pady=(0, _sp(2)))
             for key, label in (("setup", "安装版"), ("zip", "绿色版")):
                 if key not in kinds:
                     continue
                 tk.Radiobutton(pick, text=_t(label), variable=var, value=key,
                                bg=BG, fg=TEXT, selectcolor=FIELD,
                                activebackground=BG, activeforeground=TEXT,
-                               font=(FONT, 9)).pack(side="left", padx=(0, 18))
+                               font=(FONT, 10)).pack(side="left", padx=(0, _sp(18)))
         else:
             tk.Label(dlg, text=_t("提取码：%s") % UPDATE_PWD, bg=BG, fg=TEXT2,
-                     justify="left", font=(FONT, 9)).pack(anchor="w", padx=20, pady=(0, 2))
+                     justify="left", font=(FONT, 10)).pack(anchor="w", padx=_sp(20), pady=(0, _sp(2)))
         tk.Label(dlg, text="APK INFO VIEWER", bg=BG, fg=MUTED,
-                 font=(FONT, 8)).pack(anchor="w", padx=20)
+                 font=(FONT, 9)).pack(anchor="w", padx=_sp(20))
 
         def go():
             url = urls.get(var.get()) or UPDATE_URL
@@ -4882,10 +4963,10 @@ class ApkViewer(tk.Tk):
             dlg.destroy()
 
         row = tk.Frame(dlg, bg=BG)
-        row.pack(fill="x", padx=20, pady=(14, 16))
+        row.pack(fill="x", padx=_sp(20), pady=(_sp(14), _sp(16)))
         RButton(row, _t("前往下载"), command=go, kind="primary").pack(side="right")
-        RButton(row, _t("忽略此版本"), command=ignore, kind="ghost").pack(side="right", padx=(0, 8))
-        RButton(row, _t("否"), command=dlg.destroy, kind="ghost").pack(side="right", padx=(0, 8))
+        RButton(row, _t("忽略此版本"), command=ignore, kind="ghost").pack(side="right", padx=(0, _sp(8)))
+        RButton(row, _t("否"), command=dlg.destroy, kind="ghost").pack(side="right", padx=(0, _sp(8)))
         dlg.bind("<Escape>", lambda e: dlg.destroy())
         dlg.update_idletasks()
         x = self.winfo_rootx() + max(0, (self.winfo_width() - dlg.winfo_reqwidth()) // 2)
@@ -5064,7 +5145,7 @@ class ApkViewer(tk.Tk):
         dlg.resizable(False, False)
         dlg.transient(self)
         box = RCard(dlg, radius=12, pad=14)
-        box.pack(fill="both", expand=True, padx=14, pady=14)
+        box.pack(fill="both", expand=True, padx=_sp(14), pady=_sp(14))
         inner = box.inner
         tk.Label(inner, text=prompt, bg=CARD, fg=TEXT, anchor="w",
                  font=(FONT, 10)).pack(fill="x")
@@ -5072,8 +5153,8 @@ class ApkViewer(tk.Tk):
         ent = tk.Entry(inner, textvariable=var, bg=FIELD, fg=TEXT, insertbackground=TEXT,
                        relief="flat", highlightthickness=1, highlightbackground=STROKE,
                        highlightcolor=ACCENT, font=(MONO, 11))
-        ent.pack(fill="x", pady=(8, 4), ipady=6)
-        preview = tk.Label(inner, text="", bg=CARD, fg=MUTED, anchor="w", font=(MONO, 8))
+        ent.pack(fill="x", pady=(_sp(8), _sp(4)), ipady=_sp(6))
+        preview = tk.Label(inner, text="", bg=CARD, fg=MUTED, anchor="w", font=(MONO, 9))
         preview.pack(fill="x")
         result = {}
 
@@ -5084,7 +5165,7 @@ class ApkViewer(tk.Tk):
         var.trace_add("write", upd)
         upd()
         row = tk.Frame(inner, bg=CARD)
-        row.pack(fill="x", pady=(12, 0))
+        row.pack(fill="x", pady=(_sp(12), 0))
         btns = []
 
         def ok(_e=None):
@@ -5097,7 +5178,7 @@ class ApkViewer(tk.Tk):
 
         for txt, cmd, kind in (("确定", ok, "primary"), ("取消", cancel, "ghost")):
             b = RButton(row, txt, command=cmd, kind=kind, height=26, bg=CARD)
-            b.pack(side="right", padx=(8, 0))
+            b.pack(side="right", padx=(_sp(8), 0))
             btns.append(b)
         dlg.bind("<Return>", ok)
         dlg.bind("<Escape>", cancel)
