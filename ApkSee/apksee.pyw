@@ -69,7 +69,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.17"
+APP_VER   = "2.1.18"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -2614,6 +2614,77 @@ except Exception:
 
 
 # ---------- 工具函数 ----------
+def _clipboard_set(text, widget=None):
+    """把文本写入系统剪贴板。Windows 上直接调 Win32 API 立即写入, 不依赖本进程存活。
+
+    原来用 Tk 的 clipboard_clear() + clipboard_append(): Tk 在 Windows 上是延迟渲染的
+    —— clipboard_clear() 立刻把剪贴板清空, 真正的 SetClipboardData 要等主循环空闲时才做。
+    如果复制后马上关窗口/进程退出, 或者 Tk 还没来得及渲染, 剪贴板就是空的/粘不出来。
+    这里按 Win32 的标准做法 GlobalAlloc + SetClipboardData(CF_UNICODETEXT), 数据交给系统
+    剪贴板保管, 程序退出后照样能粘贴。
+    """
+    text = str(text)
+    if sys.platform == "win32":
+        try:
+            from ctypes import wintypes
+            k32 = ctypes.windll.kernel32
+            u32 = ctypes.windll.user32
+            k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+            k32.GlobalAlloc.restype = ctypes.c_void_p
+            k32.GlobalLock.argtypes = [ctypes.c_void_p]
+            k32.GlobalLock.restype = ctypes.c_void_p
+            k32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+            k32.GlobalUnlock.restype = wintypes.BOOL
+            k32.GlobalFree.argtypes = [ctypes.c_void_p]
+            k32.GlobalFree.restype = ctypes.c_void_p
+            u32.OpenClipboard.argtypes = [wintypes.HWND]
+            u32.OpenClipboard.restype = wintypes.BOOL
+            u32.EmptyClipboard.restype = wintypes.BOOL
+            u32.SetClipboardData.argtypes = [wintypes.UINT, ctypes.c_void_p]
+            u32.SetClipboardData.restype = ctypes.c_void_p
+            u32.CloseClipboard.restype = wintypes.BOOL
+            data = (text + "\0").encode("utf-16-le")
+            hmem = k32.GlobalAlloc(0x0002, len(data))     # GMEM_MOVEABLE
+            if not hmem:
+                raise OSError("GlobalAlloc failed")
+            ptr = k32.GlobalLock(hmem)
+            if not ptr:
+                k32.GlobalFree(hmem)
+                raise OSError("GlobalLock failed")
+            ctypes.memmove(ptr, data, len(data))
+            k32.GlobalUnlock(hmem)
+            opened = False
+            for _ in range(25):                            # 剪贴板可能被别的程序短暂占用
+                if u32.OpenClipboard(None):
+                    opened = True
+                    break
+                time.sleep(0.02)
+            if not opened:
+                k32.GlobalFree(hmem)
+                raise OSError("OpenClipboard failed")
+            try:
+                u32.EmptyClipboard()
+                if not u32.SetClipboardData(13, hmem):      # CF_UNICODETEXT
+                    k32.GlobalFree(hmem)                    # 失败时内存仍归我们, 不能泄漏
+                    raise OSError("SetClipboardData failed")
+                # 成功: hmem 的所有权已交给系统, 不能再 GlobalFree
+            finally:
+                u32.CloseClipboard()
+            return True
+        except Exception:
+            pass
+    # 非 Windows 或 Win32 失败: 退回 Tk, 并立刻刷新一次让 Tk 马上渲染出去
+    if widget is not None:
+        try:
+            widget.clipboard_clear()
+            widget.clipboard_append(text)
+            widget.update_idletasks()
+            return True
+        except Exception:
+            pass
+    return False
+
+
 def _sanitize(name):
     # 文件名的非法字符 + 全部 C0/C1 控制字符(不能只清 \r\n\t, 其余控制字符同样
     # 会让 os.rename 抛 "文件名无效" 或生成看不见的名字)
@@ -4126,8 +4197,7 @@ class ApkViewer(tk.Tk):
     def _copy_text(self, t, lab=None):
         if not t:
             return
-        self.clipboard_clear()
-        self.clipboard_append(str(t))
+        _clipboard_set(str(t), self)
         if lab is not None:
             try:
                 old = lab.cget("fg")
@@ -4946,8 +5016,7 @@ class ApkViewer(tk.Tk):
         def go():
             url = urls.get(var.get()) or UPDATE_URL
             try:
-                self.clipboard_clear()
-                self.clipboard_append(UPDATE_PWD)      # 文件夹页仍可能要用, 留着兜底
+                _clipboard_set(UPDATE_PWD, self)       # 文件夹页仍可能要用, 留着兜底
             except Exception:
                 pass
             try:
@@ -4984,8 +5053,7 @@ class ApkViewer(tk.Tk):
         if not self.info or not hasattr(self.info, "to_text"):
             self._toast("还没有加载任何 APK", kind="warn")
             return
-        self.clipboard_clear()
-        self.clipboard_append(self.info.to_text())
+        _clipboard_set(self.info.to_text(), self)
         self._toast("已复制全部信息到剪贴板")
 
     def on_export_report(self):

@@ -56,6 +56,48 @@ def main():
     check(vers == ["2.1.10", "2.1.10", "2.1.14", "2.1.9"], "只认本程序的文件名", vers)
     check(max(vers, key=mod._ver_key) == "2.1.14", "取最大版本", max(vers, key=mod._ver_key))
 
+    print("\n== 2b. 文件夹里有多个版本时取最新的(离线模拟) ==")
+    import json
+    import urllib.request
+    html = ("<script>var cfg = {'fid':12345, 'uid':'67890', 'puid':'abc'};"
+            "var t = '1700000000'; var k = '0123456789abcdef0123456789abcdef';"
+            "var url = 'filemoreajax.php?file=54321'; // pgs=1</script>")
+    names = [("APK-INFO-VIEWER-2.1.16-Setup.exe", "f16s"),
+             ("APK-INFO-VIEWER-2.1.16-绿色版.zip", "f16z"),
+             ("APK-INFO-VIEWER-2.1.17-Setup.exe", "f17s"),
+             ("APK-INFO-VIEWER-2.1.17-绿色版.zip", "f17z"),
+             ("APK-INFO-VIEWER-2.1.18-Setup.exe", "f18s"),
+             ("APK-INFO-VIEWER-2.1.18-绿色版.zip", "f18z"),
+             ("APK-INFO-VIEWER-2.1.9-Setup.exe", "f09s")]
+
+    class _Resp:
+        def __init__(self, s):
+            self._b = s.encode("utf-8")
+
+        def read(self):
+            return self._b
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def _fake(req, timeout=0):
+        if getattr(req, "data", None) is None:
+            return _Resp(html)
+        return _Resp(json.dumps({"zt": 1, "text": [{"name_all": n, "id": i} for n, i in names]}))
+
+    _orig = urllib.request.urlopen
+    try:
+        urllib.request.urlopen = _fake
+        latest, err, urls = mod._lanzou_latest(timeout=5)
+    finally:
+        urllib.request.urlopen = _orig
+    check(latest == "2.1.18" and not err, "2.1.16/2.1.17/2.1.18 并存时选 2.1.18", (latest, err))
+    check(urls.get("setup", "").endswith("/f18s") and urls.get("zip", "").endswith("/f18z"),
+          "下载页也只要 2.1.18 的安装版/绿色版", urls)
+
     print("\n== 3. 蓝奏云分享文件夹(联网) ==")
     try:
         latest, err, urls = mod._lanzou_latest(timeout=10)
