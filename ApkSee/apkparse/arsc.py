@@ -103,17 +103,19 @@ class ResourceTable:
             self._entries.setdefault((pkg<<24)|(tid<<16)|idx,[]).append(Entry(dt,data,val,den,sdk,lang,reg))
     def entries(self,rid): return self._entries.get(rid,[])
     def resolve_string(self,rid,prefer=None):
-        """取字符串资源。prefer='zh' 时按 zh-CN > zh > 默认值 > 其他语言 优先。"""
-        _zh=("zh","hz"); _zhcn=("CN","NC"); _zhtw=("TW","WT","HK","KH","MO","OM")
+        """取字符串资源。prefer='zh' 时按 简体中文(CN/SG) > 通用 zh > 默认值 > 繁体(TW/HK/MO) > 其他语言。
+        繁体排在默认值之后: 很多应用没有简体资源, 默认值本来就是简体中文(如欧路词典
+        默认"欧路词典", 只有 zh-TW 是"歐路翻譯"), 拿繁体顶替反而显示错名字。"""
+        _zh=("zh","hz"); _zhcn=("CN","NC","SG","GS"); _zhtw=("TW","WT","HK","KH","MO","OM")
         best=None; bs=-10**9
         for e in self._entries.get(rid,[]):
             if e.value is None: continue
             if prefer=="zh":
                 if e.lang in _zh:
-                    s=7
-                    if e.region in _zhcn: s=8
-                    elif e.region in _zhtw: s=6
-                elif e.lang=="": s=4
+                    if e.region in _zhcn: s=9
+                    elif e.region in _zhtw: s=3
+                    else: s=8                       # 通用 zh(无地区)按简体优先
+                elif e.lang=="": s=5
                 else: s=2
             else:
                 s=0 if e.lang=="" else -1

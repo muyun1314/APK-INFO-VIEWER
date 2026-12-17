@@ -13,6 +13,21 @@ try:                                # 矢量图标渲染(可选, 缺 Pillow 时�
 except Exception:
     _render_vector_icon=None; _vector_icon_source=None
 SIGNING_MAGIC=b"APK Sig Block 42"   # 规范固定 16 字节, 紧贴中央目录之前
+class _ApkZip(zipfile.ZipFile):
+    """容忍错误 CRC 的 ZIP 读取器。
+
+    有些重打包/魔改过的 APK(如 电工计算器专业版) 有几百个条目的 CRC 值是错的, 但压缩
+    数据本身完好; 标准库读这些条目会抛 BadZipFile("Bad CRC-32"), 之前 resources.arsc
+    读失败 -> 整张资源表为空 -> 图标、应用名全都解析不出来。Android 自己的读取并不依赖
+    CRC, 这里也把校验跳过, 数据照常解压。
+    """
+    def open(self, name, mode="r", pwd=None, *, force_zip64=False):
+        ef = super().open(name, mode, pwd, force_zip64=force_zip64)
+        try:
+            ef._expected_crc = None        # ZipExtFile 读完时不再比对 CRC
+        except Exception:
+            pass
+        return ef
 # 容器格式: 外面是一层 ZIP, 里面再装 base.apk / split APK / OBB
 CONTAINER_KINDS={".xapk":"XAPK", ".apks":"APKS", ".apkm":"APKM"}
 _DENSITY_DP={"ldpi":120, "mdpi":160, "tvdpi":213, "hdpi":240, "xhdpi":320,
@@ -206,7 +221,7 @@ class ApkReader:
     def _read(self,full):
         info=ApkInfo(path=self.path); info.phase="full" if full else "quick"
         try:
-            zf=zipfile.ZipFile(self.path)
+            zf=_ApkZip(self.path)
         except (OSError,zipfile.BadZipFile):
             info.error="文件不是有效的 APK (非 ZIP 容器)"; return info
         try:
@@ -237,7 +252,7 @@ class ApkReader:
         for cand in order:
             try: blob=zf.read(cand)
             except Exception: continue
-            try: izf=zipfile.ZipFile(io.BytesIO(blob))
+            try: izf=_ApkZip(io.BytesIO(blob))
             except Exception: continue
             try:
                 inames=izf.namelist()
@@ -322,9 +337,9 @@ class ApkReader:
         base_zf=None
         try:
             if base_blob is not None:
-                base_zf=zipfile.ZipFile(io.BytesIO(base_blob))
+                base_zf=_ApkZip(io.BytesIO(base_blob))
             else:
-                base_zf=zipfile.ZipFile(io.BytesIO(outer.read(base)))
+                base_zf=_ApkZip(io.BytesIO(outer.read(base)))
             zips.append(base_zf)
             cached=getattr(info,"_arsc_cache",None)
             if base_arsc is not None:
@@ -345,7 +360,7 @@ class ApkReader:
                 if size<=0 or size>200*1024*1024 or size>budget: continue
                 budget-=size
                 try:
-                    z=zipfile.ZipFile(io.BytesIO(outer.read(n)))
+                    z=_ApkZip(io.BytesIO(outer.read(n)))
                 except Exception:
                     continue
                 zips.append(z); split_names.append(n)
@@ -397,7 +412,7 @@ class ApkReader:
                 parsed+=1
                 try:
                     blob=zf.read(n)
-                    with zipfile.ZipFile(io.BytesIO(blob)) as iz:
+                    with _ApkZip(io.BytesIO(blob)) as iz:
                         doc=parse_axml(iz.read("AndroidManifest.xml"))
                     root=doc.root
                     sp=_attr(root,"split")
@@ -1089,7 +1104,7 @@ def _scan_signing_block_file(path,tail_size=8*1024*1024):
         return set(), {}, False
     cd=None
     try:
-        with zipfile.ZipFile(path) as zf:
+        with _ApkZip(path) as zf:
             cd=zf.start_dir or None
     except Exception:
         cd=None

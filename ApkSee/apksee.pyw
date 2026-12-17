@@ -69,7 +69,7 @@ def _idx_write(d):
             json.dump(d, f)
     except Exception:
         pass
-APP_VER   = "2.1.18"
+APP_VER   = "2.1.19"
 APP_NAME  = "APK INFO VIEWER"
 APP_TITLE = APP_NAME + " " + APP_VER     # 标题栏带版本号
 
@@ -4762,8 +4762,10 @@ class ApkViewer(tk.Tk):
         # 不画底色底板: 透明区域直接露出主题卡片色, 避免出现一圈黑底。
         b = i.icon_bytes
         _s = getattr(self, "_s", 1.0)
+        # 画布是 72*_s 见方, 画图/文字都要以 scaled 中心为准; 写死 36 在高分屏上会偏到左上角
+        cx = int(36 * _s)
         if not b:
-            self.icon_canvas.create_text(int(36 * _s), int(36 * _s), text="APK", fill=MUTED,
+            self.icon_canvas.create_text(cx, cx, text="APK", fill=MUTED,
                                          font=(FONT, 11, "bold"))
             return
         img = None
@@ -4794,9 +4796,9 @@ class ApkViewer(tk.Tk):
                 img = None
         if img is not None:
             self._photo = img
-            self.icon_canvas.create_image(36, 36, image=img, anchor="center")
+            self.icon_canvas.create_image(cx, cx, image=img, anchor="center")
         else:
-            self.icon_canvas.create_text(36, 36, text=f".{i.icon_kind}", fill=MUTED,
+            self.icon_canvas.create_text(cx, cx, text=f".{i.icon_kind}", fill=MUTED,
                                          font=(FONT, 11, "bold"))
 
     # ---- 用户操作 ----

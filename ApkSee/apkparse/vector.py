@@ -26,8 +26,18 @@ from .res import TYPE_INT_DEC, TYPE_INT_HEX, TYPE_REFERENCE
 COLOR_TYPES = (0x1C, 0x1D, 0x1E, 0x1F)   # ARGB8 / RGB8 / ARGB4 / RGB4
 TYPE_FLOAT = 0x04
 TYPE_STRING = 0x03
+TYPE_FRACTION = 0x06
 _IMG_EXT = (".png", ".webp", ".jpg", ".jpeg", ".gif", ".bmp")
 _MAX_DEPTH = 8
+
+# 矢量/图层里直接引用 android 框架自带颜色(应用自己的 resources.arsc 里没有这些 id)。
+# 常见: @android:color/white = 0x0106000b, black = 0x0106000c, transparent = 0x0106000d。
+# 不兜底的话 fillColor 解析成 None, 像 ZArchiver 图标里的白色 "ZA" 字就整块丢了。
+_FRAMEWORK_COLORS = {
+    0x0106000b: (255, 255, 255, 255),   # @android:color/white
+    0x0106000c: (0, 0, 0, 255),         # @android:color/black
+    0x0106000d: (0, 0, 0, 0),           # @android:color/transparent
+}
 
 
 def _attr(el, name):
@@ -76,6 +86,72 @@ def _color_of(dt, data):
     if dt == 0x1F:                       # RGB4
         return ((data >> 8 & 0xF) * 17, (data >> 4 & 0xF) * 17, (data & 0xF) * 17, 255)
     return None
+
+
+def _gradient_stops(grad, color_of):
+    """解析 <gradient> 的颜色停靠点 -> [(offset 0..1, RGBA), ...] 按 offset 排序。
+
+    两种写法都要认:
+      1) 属性式: android:startColor / android:centerColor / android:endColor
+      2) AAPT 内联式: <item android:color="#fff" android:offset="0.0"/> 子元素
+         (欧路词典图标的圆环/字母渐变就是这种, 只读属性会一个颜色都拿不到)
+    """
+    stops = []
+    for name, off in (("startColor", 0.0), ("centerColor", 0.5), ("endColor", 1.0)):
+        a = _attr(grad, name)
+        if a is not None:
+            c = color_of(a)
+            if c is not None:
+                stops.append((off, c))
+    items = []
+    kids = [c for c in grad.children if c.tag == "item"]
+    for i, ch in enumerate(kids):
+        c = color_of(_attr(ch, "color"))
+        if c is None:
+            continue
+        off = _num(_attr(ch, "offset"))
+        if off is None:
+            off = (i / (len(kids) - 1)) if len(kids) > 1 else 0.0
+        items.append((max(0.0, min(1.0, off)), c))
+    if items and len(stops) < 2:
+        stops = items
+    stops.sort(key=lambda t: t[0])
+    return stops
+
+
+def _sample_stops(stops, t):
+    """按 offset 停靠点做线性插值, 返回 RGBA(0..255)。"""
+    t = max(0.0, min(1.0, t))
+    if t <= stops[0][0]:
+        return stops[0][1]
+    if t >= stops[-1][0]:
+        return stops[-1][1]
+    for i in range(len(stops) - 1):
+        o0, c0 = stops[i]
+        o1, c1 = stops[i + 1]
+        if o0 <= t <= o1:
+            span = o1 - o0
+            f = 0.0 if span <= 0 else (t - o0) / span
+            return tuple(int(c0[k] + (c1[k] - c0[k]) * f) for k in range(4))
+    return stops[-1][1]
+
+
+def _linear_gradient_image(stops, angle_deg, size):
+    """生成 size×size 的线性渐变图。angle 按 Android GradientDrawable: 0=左→右, 90=下→上。"""
+    from PIL import Image
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    th = math.radians(angle_deg)
+    dx, dy = math.cos(th), -math.sin(th)      # 屏幕坐标 y 向下
+    corners = ((0, 0), (size - 1, 0), (0, size - 1), (size - 1, size - 1))
+    proj = [x * dx + y * dy for x, y in corners]
+    lo, hi = min(proj), max(proj)
+    span = (hi - lo) or 1.0
+    px = img.load()
+    for y in range(size):
+        for x in range(size):
+            t = ((x * dx + y * dy) - lo) / span
+            px[x, y] = _sample_stops(stops, t)
+    return img
 
 
 class _Ctx:
@@ -129,6 +205,10 @@ class _Ctx:
                 entries = self.arsc.entries(rid)
             except Exception:
                 entries = []
+            if not entries:
+                fw = _FRAMEWORK_COLORS.get(rid)
+                if fw is not None:
+                    return fw
             for e in entries:
                 if e.data_type in COLOR_TYPES:
                     return _color_of(e.data_type, e.data)
@@ -141,20 +221,13 @@ class _Ctx:
                     except Exception:
                         continue
                     if getattr(doc.root, "tag", "") == "gradient":
-                        stops = []
-                        for name in ("startColor", "centerColor", "endColor"):
-                            c = self.color(_attr(doc.root, name), depth + 1)
-                            if c is not None:
-                                stops.append(c)
+                        stops = _gradient_stops(doc.root, lambda a: self.color(a, depth + 1))
                         if stops:
-                            # Vector path fills currently use a single RGBA
-                            # value. Use the gradient's midpoint color so
-                            # referenced gradient backgrounds remain visible
-                            # instead of becoming transparent.
+                            # 单一颜色回退时取停靠点中点颜色, 文字/描边不至于透明
                             mid = len(stops) // 2
                             if len(stops) % 2:
-                                return stops[mid]
-                            return tuple((stops[mid - 1][i] + stops[mid][i]) // 2
+                                return stops[mid][1]
+                            return tuple((stops[mid - 1][1][i] + stops[mid][1][i]) // 2
                                          for i in range(4))
                     st = [doc.root]
                     while st:
@@ -432,11 +505,7 @@ def _vector_image(ctx, root, size, depth):
                 continue
             if getattr(grad, "tag", "") != "gradient":
                 continue
-            stops = []
-            for name in ("startColor", "centerColor", "endColor"):
-                c = ctx.color(_attr(grad, name))
-                if c is not None:
-                    stops.append(c)
+            stops = _gradient_stops(grad, ctx.color)
             if len(stops) < 2:
                 continue
             start_x = _num(_attr(grad, "startX"))
@@ -457,15 +526,13 @@ def _vector_image(ctx, root, size, depth):
             return stops, p0, p1
         return None
 
-    def draw_gradient(target, points, spec):
-        from PIL import Image, ImageDraw, ImageChops
+    def draw_gradient(target, mask, spec):
+        from PIL import Image, ImageChops
         stops, p0, p1 = spec
         dx, dy = p1[0] - p0[0], p1[1] - p0[1]
         denom = dx * dx + dy * dy
         if denom <= 0:
             return
-        mask = Image.new("L", (canvas, canvas), 0)
-        ImageDraw.Draw(mask).polygon(points, fill=255)
         bounds = mask.getbbox()
         if not bounds:
             return
@@ -475,11 +542,7 @@ def _vector_image(ctx, root, size, depth):
         for y in range(y0, y1):
             for x in range(x0, x1):
                 t = max(0.0, min(1.0, ((x - p0[0]) * dx + (y - p0[1]) * dy) / denom))
-                pos = t * (len(stops) - 1)
-                idx = min(len(stops) - 2, int(pos))
-                frac = pos - idx
-                ca, cb = stops[idx], stops[idx + 1]
-                px[x - x0, y - y0] = tuple(int(ca[k] + (cb[k] - ca[k]) * frac) for k in range(4))
+                px[x - x0, y - y0] = _sample_stops(stops, t)
         local_mask = mask.crop(bounds)
         grad.putalpha(ImageChops.multiply(grad.getchannel("A"), local_mask))
         target.alpha_composite(grad, (x0, y0))
@@ -503,6 +566,62 @@ def _vector_image(ctx, root, size, depth):
         """变换后 1 个单位在屏幕上的平均长度, 用来换算 strokeWidth。"""
         a, b, c, d = mat[0], mat[1], mat[2], mat[3]
         return scale * math.sqrt(abs(a * d - b * c)) or scale
+
+    def signed_area(pts):
+        a = 0.0
+        n = len(pts)
+        for i in range(n):
+            x1, y1 = pts[i]
+            x2, y2 = pts[(i + 1) % n]
+            a += x1 * y2 - x2 * y1
+        return a * 0.5
+
+    def inside(x, y, poly):
+        res = False
+        n = len(poly)
+        j = n - 1
+        for i in range(n):
+            xi, yi = poly[i]
+            xj, yj = poly[j]
+            if (yi > y) != (yj > y):
+                xc = (xj - xi) * (y - yi) / (yj - yi) + xi
+                if x < xc:
+                    res = not res
+            j = i
+        return res
+
+    def compound_mask(infos, even_odd):
+        """把一个 <path> 的多个子路径按 fillType 合成覆盖率蒙版。
+
+        矢量填充不是"每个子路径各画一块": 非零环绕(nonZero, 默认)下方向相反的嵌套
+        子路径是镂空(数据清理图标里机器人头两只眼睛就是两个洞), 奇偶规则(evenOdd)
+        下嵌套一层就是洞。以前每个子路径都实心画, 洞会被填死。
+        """
+        mask = Image.new("L", (canvas, canvas), 0)
+        md = ImageDraw.Draw(mask)
+        order = sorted(range(len(infos)), key=lambda i: -abs(infos[i][1]))
+        done = []
+        for i in order:
+            pts, area = infos[i][0], infos[i][1]
+            if len(pts) < 3 or abs(area) < 1e-9:
+                continue
+            cx = sum(p[0] for p in pts) / len(pts)
+            cy = sum(p[1] for p in pts) / len(pts)
+            px, py = pts[0]
+            ancestors = []
+            for j in done:
+                pj = infos[j][0]
+                if inside(px, py, pj) or inside(cx, cy, pj):
+                    ancestors.append(j)
+            if even_odd:
+                filled = (len(ancestors) % 2 == 0)
+            else:
+                wind = sum(1 if infos[j][1] > 0 else -1 for j in ancestors)
+                wind += 1 if area > 0 else -1
+                filled = wind != 0
+            md.polygon(pts, fill=255 if filled else 0)
+            done.append(i)
+        return mask
 
     def paint(children, mat):
         layer = Image.new("RGBA", (canvas, canvas), (0, 0, 0, 0))
@@ -541,23 +660,46 @@ def _vector_image(ctx, root, size, depth):
             sa = _num(_attr(el, "strokeAlpha"))
             fa = 1.0 if fa is None else fa
             sa = 1.0 if sa is None else sa
+            even_odd = (_num(_attr(el, "fillType")) == 1)
             try:
                 subs = flatten_path(dstr)
             except Exception:
                 continue
+            infos = []
             for pts, is_closed in subs:
                 tp = to_screen(mat, pts)
-                fc = rgba(fill, fa)
-                if gradient and len(tp) >= 3:
-                    draw_gradient(layer, tp, gradient)
-                    dr = ImageDraw.Draw(layer)
-                elif fc and len(tp) >= 3:
-                    dr.polygon(tp, fill=fc)
-                sc = rgba(stroke, sa)
-                if sc and sw > 0 and len(tp) >= 2:
-                    line = tp + [tp[0]] if is_closed else tp
-                    dr.line(line, fill=sc,
-                            width=max(1, int(round(sw * dof(mat)))), joint="curve")
+                if len(tp) >= 2:
+                    infos.append((tp, signed_area(tp), is_closed))
+            if not infos:
+                continue
+            fc = rgba(fill, fa)
+            if gradient is not None:
+                draw_gradient(layer, compound_mask(infos, even_odd), gradient)
+                dr = ImageDraw.Draw(layer)
+            elif fc and fc[3] > 0 and fa > 0:
+                if len(infos) == 1:
+                    tp = infos[0][0]
+                    if len(tp) >= 3:
+                        dr.polygon(tp, fill=fc)
+                else:
+                    mask = compound_mask(infos, even_odd)
+                    if mask.getbbox() is not None:
+                        col = Image.new("RGBA", (canvas, canvas), (fc[0], fc[1], fc[2], 0))
+                        a = mask
+                        if fc[3] < 255:
+                            a = mask.point(lambda v, k=fc[3]: (v * k) // 255)
+                        col.putalpha(a)
+                        layer.alpha_composite(col)
+                        dr = ImageDraw.Draw(layer)
+            sc = rgba(stroke, sa)
+            # 注意: strokeColor 完全透明(#00000000)时千万别画 —— PIL 的 dr.line 是
+            # 直接替换像素, 用透明色描边等于沿路径把底下刚填好的颜色擦掉一圈。
+            if sc and sc[3] > 0 and sw > 0:
+                for tp, _area, is_closed in infos:
+                    if len(tp) >= 2:
+                        line = tp + [tp[0]] if is_closed else tp
+                        dr.line(line, fill=sc,
+                                width=max(1, int(round(sw * dof(mat)))), joint="curve")
 
         if clips:                                  # <clip-path> 只留多边形内的内容
             mask = Image.new("L", (canvas, canvas), 0)
@@ -575,26 +717,37 @@ def _vector_image(ctx, root, size, depth):
 
 
 def _shape_image(ctx, root, size, depth):
-    from PIL import Image, ImageDraw
+    """<shape> 背景: 纯色(<solid>) 或线性渐变(<gradient>, 欧路词典图标背景就是渐变),
+    可带圆角(<corners>)。"""
+    from PIL import Image, ImageDraw, ImageChops
 
     solid = None
+    grad_stops = None
+    grad_angle = 0.0
     radius = 0.0
     for el in root.children:
         if el.tag == "solid":
             solid = ctx.color(_attr(el, "color"))
+        elif el.tag == "gradient":
+            st = _gradient_stops(el, ctx.color)
+            if len(st) >= 2:
+                grad_stops = st
+                grad_angle = _num(_attr(el, "angle")) or 0.0
         elif el.tag == "corners":
             r = _num(_attr(el, "radius"))
             if r:
                 radius = r
-    if not solid:
+    if solid is None and grad_stops is None:
         return None
-    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    dr = ImageDraw.Draw(img)
+    if grad_stops is not None:
+        img = _linear_gradient_image(grad_stops, grad_angle, size)
+    else:
+        img = Image.new("RGBA", (size, size), solid)
     rr = max(0, min(size // 2, int(radius)))
     if rr:
-        dr.rounded_rectangle([0, 0, size - 1, size - 1], radius=rr, fill=solid)
-    else:
-        dr.rectangle([0, 0, size - 1, size - 1], fill=solid)
+        mask = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(mask).rounded_rectangle([0, 0, size - 1, size - 1], radius=rr, fill=255)
+        img.putalpha(ImageChops.multiply(img.getchannel("A"), mask))
     return img
 
 
@@ -626,6 +779,66 @@ def _layer_image(ctx, path, size, depth):
     return _image_of(ctx, doc.root, size, depth + 1)
 
 
+def _complex_fraction(a):
+    """AXML 里 6% / 18% 这类百分比存成 TYPE_FRACTION(0x06) 的复数编码。
+
+    编码: data = mantissa<<8 | radix<<4 | type; 值 = mantissa / div[radix],
+    其中 div 依次是 1 / 2^7 / 2^15 / 2^23(23p0 / 16p7 / 8p15 / 0p23)。
+    """
+    if a is None:
+        return None
+    if a.data_type == TYPE_FLOAT:
+        return _num(a)
+    if a.data_type != TYPE_FRACTION:
+        return None
+    data = a.data
+    radix = (data >> 4) & 0x3
+    mant = (data >> 8) & 0xFFFFFF
+    div = (1.0, float(1 << 7), float(1 << 15), float(1 << 23))[radix]
+    return mant / div
+
+
+def _inset_px(a, base):
+    """<inset> 的 inset 属性: 支持百分比(按画布边长取比例)与普通数值。"""
+    if a is None:
+        return 0
+    v = _complex_fraction(a)
+    if v is None:
+        v = _num(a)
+    if v is None:
+        return 0
+    return int(round(v * base))
+
+
+def _inset_image(ctx, root, size, depth):
+    """<inset android:drawable="@drawable/x" android:inset="18%"/>:
+    把内层 drawable 缩进后居中画到透明画布上。自适应图标前景常用它来控制安全区留白,
+    小苹果影视 / 极巧立算 的图标前景都是这一种。"""
+    from PIL import Image
+
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    src = _attr(root, "drawable")
+    p = None
+    if src is not None and src.resource_ref:
+        p = ctx.drawable_path(src.resource_ref)
+    if not p:
+        return None
+    allv = _inset_px(_attr(root, "inset"), size)
+    l = _inset_px(_attr(root, "insetLeft"), size) if _attr(root, "insetLeft") is not None else allv
+    t = _inset_px(_attr(root, "insetTop"), size) if _attr(root, "insetTop") is not None else allv
+    r = _inset_px(_attr(root, "insetRight"), size) if _attr(root, "insetRight") is not None else allv
+    b = _inset_px(_attr(root, "insetBottom"), size) if _attr(root, "insetBottom") is not None else allv
+    iw = max(1, size - l - r)
+    ih = max(1, size - t - b)
+    im = _layer_image(ctx, p, max(iw, ih), depth + 1)
+    if im is None:
+        return None
+    if im.size != (iw, ih):
+        im = im.resize((iw, ih), Image.LANCZOS)
+    out.alpha_composite(im, (l, t))
+    return out
+
+
 def _image_of(ctx, root, size, depth):
     if root is None or depth > _MAX_DEPTH:
         return None
@@ -636,6 +849,9 @@ def _image_of(ctx, root, size, depth):
 
     if tag == "shape":
         return _shape_image(ctx, root, size, depth)
+
+    if tag == "inset":
+        return _inset_image(ctx, root, size, depth)
 
     if tag == "bitmap":
         src = _attr(root, "src")
@@ -657,17 +873,24 @@ def _image_of(ctx, root, size, depth):
             if el is None or name == "monochrome":     # monochrome 是给系统取单色用的, 不上色
                 continue
             src = _attr(el, "drawable")
-            if not src or not src.resource_ref:
-                continue
-            if name == "background":
-                color = ctx.color(src)
-                if color is not None:
-                    layers.append(Image.new("RGBA", (size, size), color))
+            if src is not None and src.resource_ref:
+                if name == "background":
+                    color = ctx.color(src)
+                    if color is not None:
+                        layers.append(Image.new("RGBA", (size, size), color))
+                        continue
+                p = ctx.drawable_path(src.resource_ref)
+                if not p:
                     continue
-            p = ctx.drawable_path(src.resource_ref)
-            if not p:
-                continue
-            im = _layer_image(ctx, p, size, depth + 1)
+                im = _layer_image(ctx, p, size, depth + 1)
+            else:
+                # 内联子元素写法: <foreground><inset android:drawable="@drawable/..." .../></foreground>
+                # (极巧立算这类包的前景不是 drawable 属性, 而是直接嵌了一个 <inset>)
+                im = None
+                for c in el.children:
+                    im = _image_of(ctx, c, size, depth + 1)
+                    if im is not None:
+                        break
             if im is not None:
                 layers.append(im)
         if not layers:

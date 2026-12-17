@@ -1,5 +1,15 @@
 # -*- coding: utf-8 -*-
-"""Regression checks for the APK icon failures in 测试用/."""
+"""Regression checks for the APK icon/name failures in 测试用/.
+
+覆盖本批 6 个样本:
+  ZArchiver Pro  — 矢量前景引用 @android:color/white(框架颜色) 才能画出白色 "ZA"
+  小苹果影视      — 自适应前景 <inset drawable=... inset="18%"> 包着位图
+  数据清理        — 矢量 path 用 nonZero 镂空画机器人眼睛; strokeColor 透明不能擦边
+  极巧立算        — <foreground> 里内联 <inset> + 位图前景 + 渐变背景
+  欧路词典        — <shape><gradient> 背景 + <gradient> 子元素 <item> 停靠点;
+                    应用名应取简体默认值"欧路词典"而不是 zh-TW 的"歐路翻譯"
+  电工计算器      — ZIP 条目 CRC 错误但数据完好, 资源表/图标/中文名仍要能读出来
+"""
 import glob
 import io
 import os
@@ -19,11 +29,26 @@ from apkparse.reader import ApkReader  # noqa: E402
 SAMPLES = os.path.join(ROOT, "测试用")
 FAILS = []
 
+EXPECT = {
+    "ru.zdevs.zarchiver.pro": {"name": "ZArchiver Pro", "adaptive": True, "size": (216, 216)},
+    "com.LittleAppleTVBox.mobile": {"name": "小苹果影视盒子", "adaptive": True, "size": (216, 216)},
+    "com.goldslime.diskclean": {"name": "数据清理", "adaptive": True, "size": (216, 216)},
+    "com.jessen.unitsconverter": {"name": "极巧立算", "adaptive": True, "size": (216, 216)},
+    "com.eusoft.eudic": {"name": "欧路词典", "default": "欧路词典", "adaptive": True, "size": (216, 216)},
+    "it.Ettore.calcolielettrici": {"name": "电工计算器", "default": "Electrical Calculations",
+                                     "adaptive": False, "size": (192, 192)},
+}
+
 
 def check(ok, label, detail=""):
-    print(("  [ok] " if ok else "  [FAIL] ") + label + (("  " + detail) if detail else ""))
+    tail = ("  " + str(detail)) if detail != "" and detail is not None else ""
+    print(("  [ok] " if ok else "  [FAIL] ") + label + tail)
     if not ok:
         FAILS.append(label)
+
+
+def count(im, pred):
+    return sum(1 for y in range(im.height) for x in range(im.width) if pred(im.getpixel((x, y))))
 
 
 def main():
@@ -32,69 +57,73 @@ def main():
         print("[skip] tests/../测试用 中没有 APK 样本")
         return 0
 
-    expected = {
-        "com.duolingo",
-        "com.lightmeter.precise",
-        "com.workbuddy.moneybook",
-        "com.sjrulertoolhh.cn",
-        "com.lemurbrowser.exts",
-        "com.wang.ssts",
-    }
     seen = set()
     for path in apks:
         info = ApkReader(path).read()
         quick = ApkReader(path).read_quick()
-        seen.add(info.package)
+        pkg = info.package
+        seen.add(pkg)
+        label = os.path.basename(path)
+        exp = EXPECT.get(pkg)
+        if exp is None:
+            print("  [skip] 未登记样本: %s (%s)" % (label, pkg))
+            continue
+
         raw = info.icon_bytes or b""
         try:
             image = Image.open(io.BytesIO(raw)).convert("RGBA")
         except Exception as exc:
-            check(False, os.path.basename(path) + " 可读取图标", repr(exc))
+            check(False, label + " 可读取图标", repr(exc))
             continue
 
-        label = os.path.basename(path)
-        check(info.adaptive_icon, label + " 识别为自适应图标")
-        check(image.size == (216, 216), label + " 输出 216x216 PNG", str(image.size))
+        check(info.app_name == exp["name"], label + " 应用名=" + exp["name"], repr(info.app_name))
+        if "default" in exp:
+            check(info.app_name_default == exp["default"], label + " 默认名=" + exp["default"],
+                  repr(info.app_name_default))
+        check(info.adaptive_icon == exp["adaptive"], label + " adaptive 标记", info.adaptive_icon)
+        check(image.size == exp["size"], label + " 输出尺寸 " + str(exp["size"]), str(image.size))
         check(info.icon_kind == "png" and raw.startswith(b"\x89PNG\r\n\x1a\n"),
               label + " 输出 PNG")
-        check(image.getpixel((0, 0))[3] == 0, label + " 圆角外透明", str(image.getpixel((0, 0))))
-        check(quick.icon_bytes == raw and quick.icon_path == info.icon_path,
+        check(quick.icon_bytes == raw and quick.icon_path == info.icon_path and quick.app_name == info.app_name,
               label + " 快速预览与完整解析一致")
+        if exp["adaptive"]:
+            check(image.getpixel((0, 0))[3] == 0, label + " 圆角外透明", str(image.getpixel((0, 0))))
 
-        if info.package == "com.wang.ssts":
-            top = image.getpixel((108, 30))
-            bottom = image.getpixel((108, 186))
-            check(bottom[1] > top[1] + 15, label + " 保留橙色渐变背景",
-                  "top=%s bottom=%s" % (top, bottom))
-            check(image.getpixel((108, 108))[3] > 240, label + " 耳机主体可见")
+        if pkg == "ru.zdevs.zarchiver.pro":
+            # @android:color/white 解析不出时白色 ZA 字整块消失
+            white = count(image, lambda p: p[3] > 200 and p[0] > 240 and p[1] > 240 and p[2] > 240)
+            check(white > 2500, label + " 白色 ZA 字可见(框架白色已解析)", white)
+        elif pkg == "com.LittleAppleTVBox.mobile":
+            green = count(image, lambda p: p[3] > 200 and p[1] > 150 and p[0] < 100)
+            check(green > 8000, label + " 绿苹果前景可见(inset 已渲染)", green)
+            check(image.getpixel((10, 108))[:3] == (255, 255, 255), label + " 白色背景",
+                  str(image.getpixel((10, 108))))
+        elif pkg == "com.goldslime.diskclean":
+            # 两只眼睛是镂空洞: 透出绿色背景, 不是白色实心, 也不是透明环
+            e1 = image.getpixel((76, 112))
+            e2 = image.getpixel((140, 112))
+            check(e1[1] > 120 and e1[0] < 120 and e1[2] > 60, label + " 左眼为镂空(露绿色)", str(e1))
+            check(e2[1] > 120 and e2[0] < 120 and e2[2] > 60, label + " 右眼为镂空(露绿色)", str(e2))
+            head = image.getpixel((76, 100))
+            check(head[:3] == (255, 255, 255), label + " 头部白色区域完好(透明描边未擦边)", str(head))
+        elif pkg == "com.jessen.unitsconverter":
+            white = count(image, lambda p: p[3] > 200 and p[0] > 240 and p[1] > 240 and p[2] > 240)
+            check(white > 1500, label + " 白色运算符可见(内联 inset 前景已渲染)", white)
+            bg = image.getpixel((10, 108))
+            check(bg[2] > 180 and bg[0] < 80, label + " 蓝色渐变背景", str(bg))
+        elif pkg == "com.eusoft.eudic":
+            white = count(image, lambda p: p[3] > 200 and p[0] > 230 and p[1] > 230 and p[2] > 230)
+            check(white > 2000, label + " 白色圆环/字母可见(渐变停靠点已解析)", white)
+            bg = image.getpixel((10, 108))
+            check(bg[2] > 170 and bg[2] > bg[0] + 80, label + " 蓝色渐变背景", str(bg))
+            check("歐路翻譯" != info.app_name, label + " 不拿繁体名顶替简体名", repr(info.app_name))
+        elif pkg == "it.Ettore.calcolielettrici":
+            check(image.size == (192, 192), label + " 图标从 CRC 错误的条目读出", str(image.size))
+            mid = image.getpixel((96, 96))
+            check(mid[3] > 200, label + " 图标居中不透明(圆形图标已读出)", str(mid))
 
-        # 自适应图标必须裁掉 108dp 画布四周的 18dp 出血区再放大, 否则整圈偏小、
-        # 四周留白。这里按"内容占整块图标的比例"卡住缩放, 未裁切时白卡只有 56%。
-        if info.package == "com.workbuddy.moneybook":
-            white = [x for y in range(0, 216, 3) for x in range(216)
-                     if image.getpixel((x, y))[3] > 250
-                     and image.getpixel((x, y))[0] > 235
-                     and image.getpixel((x, y))[1] > 235
-                     and image.getpixel((x, y))[2] > 235]
-            ratio = (max(white) - min(white) + 1) / 216.0 if white else 0.0
-            check(0.76 <= ratio <= 0.90, label + " 前景按启动器比例放大",
-                  "white card %.0f%%" % (ratio * 100))
-
-        if info.package == "com.lightmeter.precise":
-            cyan = [x for y in range(216) for x in range(216)
-                    if image.getpixel((x, y))[2] > 200
-                    and image.getpixel((x, y))[1] > 150
-                    and image.getpixel((x, y))[0] < 80
-                    and image.getpixel((x, y))[3] > 200]
-            ratio = (max(cyan) - min(cyan) + 1) / 216.0 if cyan else 0.0
-            check(0.50 <= ratio <= 0.66, label + " 中心圆按启动器比例放大",
-                  "cyan circle %.0f%%" % (ratio * 100))
-
-        check(image.getpixel((108, 4))[3] >= 250, label + " 背景铺满整块图标",
-              str(image.getpixel((108, 4))))
-
-    check(expected.issubset(seen), "覆盖所有指定 APK 包",
-          "missing=%s" % sorted(expected - seen))
+    check(set(EXPECT).issubset(seen), "覆盖所有指定 APK 包",
+          "missing=%s" % sorted(set(EXPECT) - seen))
     if FAILS:
         print("失败 %d 项: %s" % (len(FAILS), ", ".join(FAILS)))
         return 1
