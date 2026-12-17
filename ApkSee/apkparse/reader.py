@@ -646,9 +646,8 @@ class ApkReader:
         info.icon_rid=int(icon_id or 0); info.round_rid=int(round_id or 0)
         def hit(p):
             return _zip_name(zmap,names,p)
-        adaptive_ids=[]
-        for rid in (icon_id,round_id):
-            if not rid: continue
+        def is_adaptive(rid):
+            if not rid: return False
             for e in arsc.entries(rid):
                 p=e.value
                 if not p: continue
@@ -661,36 +660,49 @@ class ApkReader:
                     if zf.getinfo(q).file_size > (4<<20): continue
                     d=parse_axml(zf.read(q))
                     if getattr(getattr(d,"root",None),"tag","")=="adaptive-icon":
-                        info.adaptive_icon=True
-                        adaptive_ids.append(rid)
-                        break
+                        return True
                 except Exception: pass
-        # An adaptive icon is the launcher-facing artwork; legacy density
-        # bitmaps in the same resource entry are only for older Android.
-        # Render that XML first so a large fallback/library bitmap cannot win.
-        if info.adaptive_icon:
-            for rid in (icon_id,round_id):
-                if rid in adaptive_ids and ApkReader._maybe_vector_icon(
-                        info,zf,arsc,icon_id,round_id,names,zmap,force=True,ids=(rid,)):
-                    break
-            if info.icon_bytes and info.icon_path and info.icon_kind=="png":
+            return False
+        icon_ad=is_adaptive(icon_id)
+        round_ad=is_adaptive(round_id)
+        # android:icon 才是启动器实际显示的图标, roundIcon 只是圆形图标的兜底。
+        # 有的包把 icon 换成了新位图, roundIcon 却还留着旧的 adaptive-icon(数据清理
+        # 就是这样: icon=Slime 位图, roundIcon=绿色机器人自适应图标), 手机上看到的是
+        # Slime, 所以只有 icon 本身是自适应图标时才优先渲染它; 否则优先 icon 的位图。
+        if icon_ad:
+            info.adaptive_icon=True
+            if ApkReader._maybe_vector_icon(
+                    info,zf,arsc,icon_id,round_id,names,zmap,force=True,ids=(icon_id,)):
                 return
-        chosen=None; chosen_zip=None; best=-1
-        for rid in (icon_id,round_id):
-            if not rid: continue
-            for e in arsc.entries(rid):
-                p=e.value
-                if not p: continue
-                q=hit(p)
-                if not q: continue
-                head=b"" if _is_bitmap(p) else ApkReader._bitmap_head(zf,q)
-                ok=(head[:8]==b"\x89PNG\r\n\x1a\n" or
-                    (head[:4]==b"RIFF" and head[8:12]==b"WEBP") or
-                    head[:3]==b"\xff\xd8\xff")
-                if not (_is_bitmap(p) or ok): continue
-                try: fs=zf.getinfo(q).file_size
-                except Exception: continue
-                if fs>best: best,chosen,chosen_zip=fs,p,q
+        def pick_bitmap(rids):
+            chosen=None; chosen_zip=None; best=-1
+            for rid in rids:
+                if not rid: continue
+                for e in arsc.entries(rid):
+                    p=e.value
+                    if not p: continue
+                    q=hit(p)
+                    if not q: continue
+                    head=b"" if _is_bitmap(p) else ApkReader._bitmap_head(zf,q)
+                    ok=(head[:8]==b"\x89PNG\r\n\x1a\n" or
+                        (head[:4]==b"RIFF" and head[8:12]==b"WEBP") or
+                        head[:3]==b"\xff\xd8\xff")
+                    if not (_is_bitmap(p) or ok): continue
+                    try: fs=zf.getinfo(q).file_size
+                    except Exception: continue
+                    if fs>best: best,chosen,chosen_zip=fs,p,q
+            return chosen, chosen_zip
+        chosen=None; chosen_zip=None
+        if icon_id:
+            chosen,chosen_zip=pick_bitmap((icon_id,))
+        if chosen is None and not icon_ad:
+            if round_ad:
+                info.adaptive_icon=True
+                if ApkReader._maybe_vector_icon(
+                        info,zf,arsc,icon_id,round_id,names,zmap,force=True,ids=(round_id,)):
+                    return
+            if round_id:
+                chosen,chosen_zip=pick_bitmap((round_id,))
         if chosen is None:
             # 这里不再退回 _fallback_icon: 清单里声明了 icon 却解析不出来时,
             # 随便挑一张 res/ 里的图只会显示成"进度条关闭按钮"这类错图。

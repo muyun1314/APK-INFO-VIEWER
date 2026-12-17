@@ -4,7 +4,8 @@
 覆盖本批 6 个样本:
   ZArchiver Pro  — 矢量前景引用 @android:color/white(框架颜色) 才能画出白色 "ZA"
   小苹果影视      — 自适应前景 <inset drawable=... inset="18%"> 包着位图
-  数据清理        — 矢量 path 用 nonZero 镂空画机器人眼睛; strokeColor 透明不能擦边
+  数据清理        — android:icon 是 Slime 位图, roundIcon 是旧的绿色机器人 adaptive-icon;
+                    实机显示 icon, 不能拿 roundIcon 顶替(同时覆盖矢量镂空/透明描边修复)
   极巧立算        — <foreground> 里内联 <inset> + 位图前景 + 渐变背景
   欧路词典        — <shape><gradient> 背景 + <gradient> 子元素 <item> 停靠点;
                     应用名应取简体默认值"欧路词典"而不是 zh-TW 的"歐路翻譯"
@@ -32,7 +33,7 @@ FAILS = []
 EXPECT = {
     "ru.zdevs.zarchiver.pro": {"name": "ZArchiver Pro", "adaptive": True, "size": (216, 216)},
     "com.LittleAppleTVBox.mobile": {"name": "小苹果影视盒子", "adaptive": True, "size": (216, 216)},
-    "com.goldslime.diskclean": {"name": "数据清理", "adaptive": True, "size": (216, 216)},
+    "com.goldslime.diskclean": {"name": "数据清理", "adaptive": False, "size": (256, 256)},
     "com.jessen.unitsconverter": {"name": "极巧立算", "adaptive": True, "size": (216, 216)},
     "com.eusoft.eudic": {"name": "欧路词典", "default": "欧路词典", "adaptive": True, "size": (216, 216)},
     "it.Ettore.calcolielettrici": {"name": "电工计算器", "default": "Electrical Calculations",
@@ -99,13 +100,16 @@ def main():
             check(image.getpixel((10, 108))[:3] == (255, 255, 255), label + " 白色背景",
                   str(image.getpixel((10, 108))))
         elif pkg == "com.goldslime.diskclean":
-            # 两只眼睛是镂空洞: 透出绿色背景, 不是白色实心, 也不是透明环
-            e1 = image.getpixel((76, 112))
-            e2 = image.getpixel((140, 112))
-            check(e1[1] > 120 and e1[0] < 120 and e1[2] > 60, label + " 左眼为镂空(露绿色)", str(e1))
-            check(e2[1] > 120 and e2[0] < 120 and e2[2] > 60, label + " 右眼为镂空(露绿色)", str(e2))
-            head = image.getpixel((76, 100))
-            check(head[:3] == (255, 255, 255), label + " 头部白色区域完好(透明描边未擦边)", str(head))
+            # 实机启动器显示的是 android:icon 的 Slime 位图; roundIcon 里留着旧的
+            # 绿色机器人 adaptive-icon, 不能拿它顶替 icon。
+            col = count(image, lambda p: p[3] > 200 and p[0] > 150 and p[2] > 100
+                        and abs(p[0] - p[1]) > 20)
+            check(col > 2000, label + " 显示 Slime 彩色字样图标", col)
+            check(image.getpixel((128, 20))[:3] == (255, 255, 255), label + " 白色背景",
+                  str(image.getpixel((128, 20))))
+            green = count(image, lambda p: p[3] > 200 and p[1] > p[0] + 40 and p[1] > p[2] + 40)
+            check(green < 200, label + " 不是 roundIcon 的绿色机器人旧图标", green)
+            check(image.size == (256, 256), label + " 取 icon 位图原尺寸", str(image.size))
         elif pkg == "com.jessen.unitsconverter":
             white = count(image, lambda p: p[3] > 200 and p[0] > 240 and p[1] > 240 and p[2] > 240)
             check(white > 1500, label + " 白色运算符可见(内联 inset 前景已渲染)", white)
