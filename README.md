@@ -1,4 +1,124 @@
-# APK INFO VIEWER · Windows APK 信息查看器
+<div align="center">
+
+# APK INFO VIEWER
+
+**Windows 桌面 APK 信息查看器 · APK Info Viewer for Windows · Windows 向け APK 情報ビューア · Windows용 APK 정보 뷰어**
+
+[简体中文](#简体中文) · [English](#english) · [日本語](#日本語) · [한국어](#한국어)
+
+![最新版本](https://img.shields.io/badge/最新版本-v2.1.20-blue)
+![平台](https://img.shields.io/badge/平台-Windows%2010%2F11-0078D4)
+![语言](https://img.shields.io/badge/界面语言-16%20种-4CAF50)
+
+<br>
+
+<img src="docs/images/readme_main.png" alt="主界面 — APK 基本信息" width="440">
+&nbsp;&nbsp;
+<img src="docs/images/readme_settings.png" alt="设置窗口 — 主题配色 / 关联格式 / 语言" width="300">
+
+<sub>主界面（左）与设置窗口（右）· 实际运行截图 v2.1.20</sub>
+
+</div>
+
+---
+
+## 简体中文
+
+**APK INFO VIEWER** 是一款纯 Python 编写的 Windows 桌面工具：把 `.apk` 文件关联到它之后，双击文件即可查看 APK 的详细信息——只做只读解析，不安装、不运行。安装版与绿色版都自带运行时，普通用户无需安装 Python。
+
+### 主要功能
+
+- **基本信息**：应用名称（多语言资源，优先简体中文）、包名、版本名 / 版本号、min / target / maxSdk 及对应 Android 版本、CPU 架构（ABI）、启动 Activity、文件哈希（SHA-256 / MD5 / SHA-1）等
+- **应用图标**：按 `resources.arsc` 真实指向提取最高分辨率图标，支持自适应图标、矢量 / 渐变绘制与资源名混淆的包
+- **容器与改名包**：除 `.apk` 外，支持 `.xapk` / `.apks` / `.apkm`，以及 `app.apk.1` 这类被重命名的 APK
+- **权限与清单**：权限列表（附中文说明）、硬件特性、屏幕支持、入口 Application 类
+- **查壳 / 加固检测**：识别 360 加固保、爱加密、梆梆安全、腾讯乐固等 20+ 家厂商特征，并提示仿冒壳
+- **签名 / 校验**：v1 / v2 / v3 / v3.1 / v4 签名方案，证书主体 / 有效期 / 指纹，重签名、破解版、运行时注入检测
+- **实用操作**：复制全部、导出报告（TXT / JSON）、导出图标 PNG、改回 `.apk`、按应用名命名、自定义命名、资源管理器右键一键改名
+- **界面体验**：16 种界面语言（含简体中文、English、日本語、한국어）、7 套主题配色、跟随系统深浅色、高分屏 DPI 适配、检查更新
+
+### 下载
+
+到 [Releases](https://github.com/muyun1314/APK-INFO-VIEWER/releases/latest) 下载最新版本：
+
+- `APK-INFO-VIEWER-2.1.20-Setup.exe` — 安装版（Windows 10/11，无需 Python）
+- `APK-INFO-VIEWER-2.1.20-portable.zip` — 绿色免安装版（解压即用）
+
+---
+
+## English
+
+**APK INFO VIEWER** is a lightweight Windows desktop utility written in pure Python. Once `.apk` files are associated with it, just double-click an APK to inspect it — read-only metadata parsing, without installing or running the package. Both the installer and the portable package bundle the runtime, so end users do not need Python installed.
+
+### Features
+
+- **Basic information**: app name (localized, Simplified Chinese preferred), package name, versionName / versionCode, min / target / max SDK with Android version names, CPU ABIs, launch activity, file hashes (SHA-256 / MD5 / SHA-1) and more
+- **App icon**: extracts the highest-resolution icon from the actual `resources.arsc` reference, including adaptive icons, vector / gradient drawables and obfuscated resource names
+- **Containers & renamed APKs**: `.apk`, `.xapk`, `.apks`, `.apkm`, as well as renamed files such as `app.apk.1`
+- **Permissions & manifest**: permission list with descriptions, uses-feature, supports-screens, application class
+- **Packer / hardening detection**: identifies signatures of 20+ protectors (Qihoo 360, Ijiami, Bangcle, Tencent Legu, etc.) and flags fake packer names
+- **Signature & integrity**: v1 / v2 / v3 / v3.1 / v4 signing schemes, certificate subject / validity / fingerprints, re-sign / cracked build / runtime-injection detection
+- **Handy tools**: copy all, export report (TXT / JSON), export icon as PNG, restore `.apk` extension, rename by app name or custom name, one-click right-click rename
+- **Interface**: 16 UI languages (including Simplified Chinese, English, 日本語, 한국어), 7 color themes, follow system light / dark mode, high-DPI support, update checker
+
+### Download
+
+Get the latest build from [Releases](https://github.com/muyun1314/APK-INFO-VIEWER/releases/latest):
+
+- `APK-INFO-VIEWER-2.1.20-Setup.exe` — installer (Windows 10/11, no Python required)
+- `APK-INFO-VIEWER-2.1.20-portable.zip` — portable edition (extract and run)
+
+---
+
+## 日本語
+
+**APK INFO VIEWER** は、純粋な Python で書かれた Windows 向けの軽量デスクトップツールです。`.apk` ファイルを関連付けてダブルクリックするだけで、APK をインストール・実行せずに情報を読み取り専用で表示します。インストーラー版・ポータブル版とも実行環境を同梱しているため、Python のインストールは不要です。
+
+### 主な機能
+
+- **基本情報**：アプリ名（多言語リソース、簡体字中国語を優先）、パッケージ名、versionName / versionCode、min / target / maxSdk と対応 Android バージョン、CPU アーキテクチャ（ABI）、起動 Activity、ファイルハッシュ（SHA-256 / MD5 / SHA-1）など
+- **アプリアイコン**：`resources.arsc` の実際の参照から最高解像度のアイコンを抽出。アダプティブアイコン、ベクター／グラデーション描画、リソース名の難読化にも対応
+- **コンテナ形式・名前変更ファイル**：`.apk` のほか、`.xapk` / `.apks` / `.apkm`、`app.apk.1` のように名前が変更された APK にも対応
+- **権限・マニフェスト**：権限一覧（説明付き）、uses-feature、supports-screens、Application クラス
+- **パッカー／保護検出**：360加固保、愛加密、梆梆安全、Tencent Legu など 20 社以上の特徴を検出し、偽装パッカー名も通知
+- **署名・検証**：v1 / v2 / v3 / v3.1 / v4 署名スキーム、証明書の主体／有効期限／フィンガープリント、再署名・改ざん版・ランタイムインジェクション検出
+- **便利な機能**：全文コピー、レポート出力（TXT / JSON）、アイコン PNG 書き出し、`.apk` 拡張子の復元、アプリ名／任意名でのリネーム、右クリック一発リネーム
+- **インターフェース**：16 言語対応（简体中文・English・日本語・한국어 を含む）、7 種類のテーマ、OS のダーク／ライトモード追従、高 DPI 対応、アップデート確認
+
+### ダウンロード
+
+[Releases](https://github.com/muyun1314/APK-INFO-VIEWER/releases/latest) から最新版を取得してください：
+
+- `APK-INFO-VIEWER-2.1.20-Setup.exe` — インストーラー版（Windows 10/11、Python 不要）
+- `APK-INFO-VIEWER-2.1.20-portable.zip` — ポータブル版（解凍してすぐ実行）
+
+---
+
+## 한국어
+
+**APK INFO VIEWER**는 순수 Python으로 작성된 Windows 데스크톱 유틸리티입니다. `.apk` 파일을 연결한 뒤 더블 클릭하면 APK를 설치하거나 실행하지 않고 읽기 전용으로 정보를 확인할 수 있습니다. 설치 버전과 포터블 버전 모두 실행 환경을 포함하고 있어 Python을 따로 설치할 필요가 없습니다.
+
+### 주요 기능
+
+- **기본 정보**: 앱 이름(다국어 리소스, 중국어 간체 우선), 패키지명, versionName / versionCode, min / target / maxSdk와 Android 버전, CPU 아키텍처(ABI), 시작 Activity, 파일 해시(SHA-256 / MD5 / SHA-1) 등
+- **앱 아이콘**: `resources.arsc`의 실제 참조에서 최고 해상도 아이콘을 추출. 어댑티브 아이콘, 벡터 / 그라데이션 드로어블, 난독화된 리소스 이름 지원
+- **컨테이너 형식 및 이름 변경 파일**: `.apk` 외에 `.xapk` / `.apks` / `.apkm`, 이름이 변경된 `app.apk.1` 등 지원
+- **권한 및 매니페스트**: 권한 목록(설명 포함), uses-feature, supports-screens, Application 클래스
+- **패커 / 보호 탐지**: 360加固保, 爱加密, 梆梆安全, Tencent Legu 등 20여 개 보호 솔루션의 특징 탐지 및 위장 패커 이름 경고
+- **서명 / 검증**: v1 / v2 / v3 / v3.1 / v4 서명 방식, 인증서 주체 / 유효기간 / 지문, 재서명 / 변조 버전 / 런타임 인젝션 탐지
+- **편의 기능**: 전체 복사, 보고서 내보내기(TXT / JSON), 아이콘 PNG 내보내기, `.apk` 확장자 복원, 앱 이름 / 사용자 지정 이름으로 변경, 우클릭 원클릭 이름 변경
+- **인터페이스**: 16개 언어 지원(简体中文, English, 日本語, 한국어 포함), 7가지 테마, 시스템 다크 / 라이트 모드 연동, 고해상도 DPI 지원, 업데이트 확인
+
+### 다운로드
+
+[Releases](https://github.com/muyun1314/APK-INFO-VIEWER/releases/latest)에서 최신 버전을 받으세요:
+
+- `APK-INFO-VIEWER-2.1.20-Setup.exe` — 설치 버전 (Windows 10/11, Python 불필요)
+- `APK-INFO-VIEWER-2.1.20-portable.zip` — 포터블 버전 (압축 해제 후 바로 실행)
+
+---
+
+## 详细说明（简体中文）
 
 一个 **纯 Python（零第三方依赖）** 的 Windows 桌面小程序：把 `.apk` 文件关联到它，
 双击或右键即可 **查看 APK 的信息**（而不是安装或运行它）。
@@ -362,7 +482,6 @@ pythonw ApkSee\apksee.pyw --rename "D:\path\base.apk"
 ## 许可 / 用途
 
 仅供学习与合法地查看你自己拥有的 APK 信息。
-
 
 
 
